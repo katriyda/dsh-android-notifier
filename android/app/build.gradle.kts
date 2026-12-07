@@ -1,5 +1,36 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
+}
+
+// Release signing comes from the environment so that no key material lives in the repository.
+// CI provides DSH_KEYSTORE_BASE64; locally DSH_KEYSTORE_FILE may point at the keystore instead.
+val keystoreBase64: String? = System.getenv("DSH_KEYSTORE_BASE64")?.trim()?.takeIf { it.isNotEmpty() }
+val keystorePath: String? = System.getenv("DSH_KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+val storePasswordValue: String? = System.getenv("DSH_KEYSTORE_PASSWORD")
+val keyAliasValue: String? = System.getenv("DSH_KEY_ALIAS")
+val keyPasswordValue: String? = System.getenv("DSH_KEY_PASSWORD")
+
+val releaseKeystore: File? = when {
+    keystoreBase64 != null -> layout.buildDirectory.file("signing/release.jks").get().asFile.also { file ->
+        file.parentFile.mkdirs()
+        file.writeBytes(Base64.getDecoder().decode(keystoreBase64))
+    }
+    keystorePath != null -> File(keystorePath).takeIf { it.isFile }
+    else -> null
+}
+
+val signingReady = releaseKeystore != null
+    && !storePasswordValue.isNullOrBlank()
+    && !keyAliasValue.isNullOrBlank()
+    && !keyPasswordValue.isNullOrBlank()
+
+if (!signingReady && System.getenv("DSH_REQUIRE_SIGNING") == "true") {
+    throw GradleException(
+        "release signing is required but incomplete: set DSH_KEYSTORE_BASE64 (or DSH_KEYSTORE_FILE), " +
+            "DSH_KEYSTORE_PASSWORD, DSH_KEY_ALIAS and DSH_KEY_PASSWORD",
+    )
 }
 
 android {
@@ -11,7 +42,18 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (signingReady) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
     }
 
     buildTypes {
@@ -20,8 +62,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Side-loadable release build: signed with the debug key, no keystore secrets required.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

@@ -41,6 +41,33 @@ cd android
 
 本地已带 `mise.toml`（JDK 21 + Gradle 9.8.1），`mise exec -- ./gradlew :app:assembleDebug` 也可以。
 
+## 签名
+
+release 包用固定密钥签名，密钥不进仓库，全部通过环境变量传入：
+
+| 变量 | 用途 |
+|---|---|
+| `DSH_KEYSTORE_BASE64` | keystore 的 base64（CI 用） |
+| `DSH_KEYSTORE_FILE` | keystore 路径（本机用，与上面二选一） |
+| `DSH_KEYSTORE_PASSWORD` | keystore 密码 |
+| `DSH_KEY_ALIAS` | 密钥别名（`dsh-notifier`） |
+| `DSH_KEY_PASSWORD` | 密钥密码 |
+
+本机构建：
+
+```sh
+set -a; . ~/.dsh-signing/env.sh; set +a
+cd android && ./gradlew :app:assembleRelease
+```
+
+CI 从仓库 Secrets 读同名变量（`DSH_REQUIRE_SIGNING=true` 时缺密钥会直接失败），打标签后还会用 `apksigner` 校验签名。证书 SHA-256：
+
+```
+1E:93:3E:63:D6:F2:38:B4:C4:13:42:8C:23:A9:38:93:1E:CF:3A:C3:F2:61:B0:9A:C1:27:47:DC:10:FF:18:15
+```
+
+后续版本沿用同一密钥，否则老用户无法覆盖升级。
+
 ## 发布
 
 推送 `v*` 标签即触发 Actions：构建 release APK 并创建 GitHub Release。日常 push/PR 只跑构建并上传 artifact。
