@@ -18,6 +18,15 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("notifications_asked", false)
         set(value) = prefs.edit().putBoolean("notifications_asked", value).apply()
 
+    /** Gear position in dp, measured from the content area's top and end edge. */
+    var gearTop: Int
+        get() = prefs.getInt("gear_top", 56)
+        set(value) = prefs.edit().putInt("gear_top", value).apply()
+
+    var gearEnd: Int
+        get() = prefs.getInt("gear_end", 10)
+        set(value) = prefs.edit().putInt("gear_end", value).apply()
+
     companion object {
         /** Strips a startup link's query and fragment, keeping only scheme, host, port and path. */
         fun normalize(input: String): String? {

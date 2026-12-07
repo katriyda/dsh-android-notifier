@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -13,9 +15,11 @@ import android.os.Bundle
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -24,6 +28,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.ValueCallback
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -35,6 +40,8 @@ import android.widget.Switch
 import android.widget.TextView
 import android.app.Activity
 import android.provider.Settings as AndroidSettings
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
 
@@ -52,7 +59,14 @@ class MainActivity : Activity() {
     private var pendingSession: String? = null
     private var pendingLocalUrl: String? = null
     private var overlay: View? = null
+    private var overlayRebuild: ((String?) -> Unit)? = null
     private var gearStatus: TextView? = null
+    private var gearButton: ImageButton? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    private val versionName: String by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
+    }
 
     private val debugBuild: Boolean
         get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -62,6 +76,8 @@ class MainActivity : Activity() {
         readDebugExtras(intent)
         buildUi()
         applyInsets()
+        applyBars()
+        applyChrome()
         setupWebView()
         Notifier.ensureChannels(this)
 
@@ -72,6 +88,40 @@ class MainActivity : Activity() {
         }
         val session = intent.getStringExtra("dsh_session")
         if (session != null) focusSession(session)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != FILE_CHOOSER_REQUEST) return
+        val callback = fileChooserCallback
+        fileChooserCallback = null
+        if (callback == null) return
+        callback.onReceiveValue(if (resultCode == RESULT_OK) pickedFiles(data) else null)
+    }
+
+    private fun pickedFiles(data: Intent?): Array<Uri>? {
+        data ?: return null
+        val clip = data.clipData
+        if (clip != null) {
+            val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            return uris.takeIf { it.isNotEmpty() }?.toTypedArray()
+        }
+        return data.data?.let { arrayOf(it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The activity stays alive (configChanges includes uiMode) so the WebView keeps the page;
+        // re-apply the theme so text fields and buttons created afterwards use the new palette.
+        setTheme(R.style.AppTheme)
+        applyBars()
+        applyChrome()
+        updateStatus()
+        val rebuild = overlayRebuild ?: return
+        if (overlay == null) return
+        val typed = overlayInput()
+        hideOverlay()
+        rebuild(typed)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -138,6 +188,105 @@ class MainActivity : Activity() {
     fun deliverNotification(kind: String, sessionId: String, title: String) {
         if (sessionId.isBlank()) return
         notifier.onNotify(kind, sessionId, title)
+    }
+
+    private fun applyBars() {
+        window.statusBarColor = getColor(R.color.surface)
+        window.navigationBarColor = getColor(R.color.surface)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController ?: return
+            val masks = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            val appearance = if (isNight()) 0 else masks
+            controller.setSystemBarsAppearance(appearance, masks)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (isNight()) {
+                0
+            } else {
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+        }
+    }
+
+    private fun applyChrome() {
+        root.setBackgroundColor(getColor(R.color.surface))
+        web.setBackgroundColor(getColor(R.color.surface))
+        progress.progressTintList = ColorStateList.valueOf(getColor(R.color.accent))
+        gearButton?.let { gear ->
+            gear.background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(getColor(R.color.gear_bg))
+            }
+            gear.imageTintList = ColorStateList.valueOf(getColor(R.color.ink))
+        }
+    }
+
+    private fun isNight(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** Lets the gear be dragged out of the page's own controls; a short tap still opens the panel. */
+    private fun enableDrag(handle: View, container: View) {
+        var downX = 0f
+        var downY = 0f
+        var startTop = 0
+        var startEnd = 0
+        var moved = false
+        handle.setOnTouchListener { view, event ->
+            val lp = container.layoutParams as? FrameLayout.LayoutParams
+                ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startTop = lp.topMargin
+                    startEnd = lp.rightMargin
+                    moved = false
+                    view.alpha = 1f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!moved && (abs(dx) > dp(8) || abs(dy) > dp(8))) moved = true
+                    if (moved) {
+                        val maxTop = (root.height - root.paddingTop - root.paddingBottom - container.height).coerceAtLeast(0)
+                        val maxEnd = (root.width - container.width).coerceAtLeast(0)
+                        lp.topMargin = (startTop + dy.roundToInt()).coerceIn(0, maxTop)
+                        lp.rightMargin = (startEnd - dx.roundToInt()).coerceIn(0, maxEnd)
+                        container.layoutParams = lp
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.alpha = 0.75f
+                    if (!moved) {
+                        view.performClick()
+                    } else {
+                        settings.gearTop = pxToDp(lp.topMargin)
+                        settings.gearEnd = pxToDp(lp.rightMargin)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun pxToDp(value: Int): Int = (value / resources.displayMetrics.density).roundToInt()
+
+    private fun overlayInput(): String? {
+        val container = overlay ?: return null
+        val stack = ArrayDeque<View>()
+        stack.addLast(container)
+        while (stack.isNotEmpty()) {
+            val view = stack.removeLast()
+            if (view is EditText) return view.text.toString()
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) stack.addLast(view.getChildAt(index))
+            }
+        }
+        return null
     }
 
     // ---------------------------------------------------------------- setup
@@ -258,7 +407,7 @@ class MainActivity : Activity() {
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = "$userAgentString DshNotifier/1.0.1"
+            userAgentString = "$userAgentString DshNotifier/$versionName"
         }
         web.addJavascriptInterface(DshBridge(this), "DshNotify")
         web.webViewClient = object : WebViewClient() {
@@ -320,6 +469,39 @@ class MainActivity : Activity() {
                     Log.i(Notifier.TAG, "FOCUS " + text.substringAfter("[DSH-FOCUS]").trim())
                 }
                 return super.onConsoleMessage(message)
+            }
+
+            override fun onShowFileChooser(
+                view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: WebChromeClient.FileChooserParams,
+            ): Boolean {
+                // The page's <input type="file"> only works when this is implemented.
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = callback
+                val mimeTypes = params.acceptTypes.orEmpty()
+                    .flatMap { it.split(',') }
+                    .map { it.trim() }
+                    .filter { it.contains('/') && it != "*/*" }
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    type = mimeTypes.firstOrNull() ?: "*/*"
+                    if (mimeTypes.isNotEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                    if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                val title = params.title?.takeIf { it.isNotBlank() } ?: getString(R.string.choose_file)
+                return try {
+                    startActivityForResult(Intent.createChooser(intent, title), FILE_CHOOSER_REQUEST)
+                    true
+                } catch (error: Exception) {
+                    Log.w(Notifier.TAG, "file chooser unavailable", error)
+                    fileChooserCallback = null
+                    callback.onReceiveValue(null)
+                    false
+                }
             }
         }
     }
@@ -454,11 +636,14 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.ic_gear)
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(0xE6FFFFFF.toInt())
+                setColor(getColor(R.color.gear_bg))
             }
+            imageTintList = ColorStateList.valueOf(getColor(R.color.ink))
             contentDescription = getString(R.string.open_settings)
+            alpha = 0.75f
             setOnClickListener { showGearPanel() }
         }
+        gearButton = gear
         val topRight = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -467,10 +652,11 @@ class MainActivity : Activity() {
         topRight.addView(gear, LinearLayout.LayoutParams(dp(40), dp(40)))
         val topLp = FrameLayout.LayoutParams(WRAP, dp(40)).apply {
             gravity = Gravity.TOP or Gravity.END
-            topMargin = dp(10)
-            rightMargin = dp(10)
+            topMargin = dp(settings.gearTop)
+            rightMargin = dp(settings.gearEnd)
         }
         root.addView(topRight, topLp)
+        enableDrag(gear, topRight)
 
         setContentView(root)
     }
@@ -497,15 +683,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showOverlay(view: View) {
+    private fun showOverlay(view: View, rebuild: ((String?) -> Unit)? = null) {
         hideOverlay()
         root.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
         overlay = view
+        overlayRebuild = rebuild
     }
 
     private fun hideOverlay() {
         overlay?.let { root.removeView(it) }
         overlay = null
+        overlayRebuild = null
         gearStatus = null
     }
 
@@ -559,11 +747,11 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun showSetupPanel() {
+    private fun showSetupPanel(prefill: String = "") {
         val (scrim, sheet) = card()
         sheet.addView(heading(getString(R.string.setup_title)))
         sheet.addView(body(getString(R.string.setup_body)))
-        val input = urlField("")
+        val input = urlField(prefill)
         sheet.addView(input)
         val hint = body("")
         hint.visibility = View.GONE
@@ -584,7 +772,7 @@ class MainActivity : Activity() {
         sheet.addView(connectButton, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
         sheet.addView(hint)
         sheet.addView(body(getString(R.string.setup_hint)))
-        showOverlay(scrim)
+        showOverlay(scrim) { typed -> showSetupPanel(typed.orEmpty()) }
     }
 
     private fun showErrorPanel(message: String, offerAppSettings: Boolean = false) {
@@ -603,10 +791,10 @@ class MainActivity : Activity() {
             hideOverlay()
             showSetupPanel()
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
-        showOverlay(scrim)
+        showOverlay(scrim) { _ -> showErrorPanel(message, offerAppSettings) }
     }
 
-    private fun showGearPanel() {
+    private fun showGearPanel(prefill: String? = null) {
         val (scrim, sheet) = card()
         sheet.addView(heading(getString(R.string.panel_title)))
 
@@ -631,7 +819,7 @@ class MainActivity : Activity() {
         }
 
         sheet.addView(body(getString(R.string.panel_url_label)))
-        val input = urlField(settings.baseUrl.orEmpty())
+        val input = urlField(prefill ?: settings.baseUrl.orEmpty())
         sheet.addView(input)
 
         val reconnect = button(getString(R.string.reconnect)) {
@@ -647,9 +835,58 @@ class MainActivity : Activity() {
         }
         sheet.addView(reconnect, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
 
+        val updateLine = body(getString(R.string.version_label, versionName))
+        sheet.addView(updateLine)
+
+        var downloadUrl: String? = null
+        val download = button(getString(R.string.update_download)) {
+            val url = downloadUrl ?: return@button
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (error: Exception) {
+                Log.w(Notifier.TAG, "update link unavailable", error)
+            }
+        }.apply { visibility = View.GONE }
+
+        lateinit var checkButton: Button
+        checkButton = button(getString(R.string.check_updates)) {
+            checkButton.isEnabled = false
+            download.visibility = View.GONE
+            updateLine.text = getString(R.string.update_checking)
+            updateLine.setTextColor(getColor(R.color.muted))
+            Updater.check(versionName) { outcome ->
+                runOnUiThread {
+                    if (!updateLine.isAttachedToWindow) return@runOnUiThread
+                    checkButton.isEnabled = true
+                    when (outcome) {
+                        is Updater.Outcome.Newer -> {
+                            updateLine.text = getString(R.string.update_available, outcome.release.tag.removePrefix("v"))
+                            updateLine.setTextColor(getColor(R.color.ok))
+                            downloadUrl = outcome.release.apkUrl ?: outcome.release.pageUrl
+                            download.visibility = View.VISIBLE
+                        }
+                        Updater.Outcome.UpToDate -> {
+                            updateLine.text = getString(R.string.update_latest, versionName)
+                            updateLine.setTextColor(getColor(R.color.muted))
+                        }
+                        Updater.Outcome.Failed -> {
+                            updateLine.text = getString(R.string.update_failed)
+                            updateLine.setTextColor(getColor(R.color.bad))
+                        }
+                    }
+                }
+            }
+        }
+        val versionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        versionRow.addView(checkButton, LinearLayout.LayoutParams(MATCH, WRAP))
+        versionRow.addView(download, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+        sheet.addView(versionRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+
         sheet.addView(button(getString(R.string.test_notification)) {
             notifier.showTest()
-        })
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
 
         val awake = Switch(this).apply {
             text = getString(R.string.keep_awake)
@@ -688,7 +925,7 @@ class MainActivity : Activity() {
             finishAndRemoveTask()
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
 
-        showOverlay(scrim)
+        showOverlay(scrim) { typed -> showGearPanel(typed) }
     }
 
     // ---------------------------------------------------------------- helpers
@@ -699,5 +936,6 @@ class MainActivity : Activity() {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         const val LOCAL_NETWORK_REQUEST = 2
+        const val FILE_CHOOSER_REQUEST = 3
     }
 }

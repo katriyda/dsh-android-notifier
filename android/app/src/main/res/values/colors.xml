@@ -8,5 +8,6 @@
     <color name="ok">#FF2E9E62</color>
     <color name="warn">#FFC48A1A</color>
     <color name="bad">#FFC43A3A</color>
+    <color name="gear_bg">#E6FFFFFF</color>
     <color name="launcher_bg">#FF1B2A4A</color>
 </resources>
