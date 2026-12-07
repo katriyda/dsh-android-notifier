@@ -34,6 +34,8 @@
     <string name="battery_settings">忽略电池优化设置</string>
     <string name="notification_settings">系统通知设置</string>
     <string name="notice_denied">通知未授权：请在系统设置里允许通知，否则收不到提醒。</string>
+    <string name="notice_local_network">本地网络未授权：Android 17 起访问局域网要单独授权，否则页面加载失败。</string>
+    <string name="grant_local_network">去系统设置授权</string>
     <string name="panel_note">圆点：绿 = 页面在线且插件已响应；黄 = 页面在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。</string>
     <string name="exit">收起面板</string>
     <string name="quit">退出应用</string>
@@ -46,6 +48,7 @@
     <string name="error_title">页面加载失败</string>
     <string name="error_generic">无法连接到 DSH 站点，请确认地址和网络。</string>
     <string name="error_auth">登录信息已失效。请在设置里重新粘贴带令牌的启动链接。</string>
+    <string name="error_local_network">系统拦住了局域网访问。Android 17 起应用访问局域网要单独授权，请在系统设置里给「本地网络」允许后重试。</string>
     <string name="retry">重试</string>
     <string name="edit_url">修改地址</string>
 </resources>

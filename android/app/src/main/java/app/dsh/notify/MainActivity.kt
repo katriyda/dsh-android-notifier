@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var pluginReady = false
     private var loadError: String? = null
     private var pendingSession: String? = null
+    private var pendingLocalUrl: String? = null
     private var overlay: View? = null
     private var gearStatus: TextView? = null
 
@@ -83,11 +84,39 @@ class MainActivity : Activity() {
         super.onResume()
         AppVisibility.onActivityResumed()
         updateStatus()
+        val base = settings.baseUrl ?: return
+        if (loadError == getString(R.string.error_local_network) && localNetworkGranted()) {
+            hideOverlay()
+            connect(base)
+        }
     }
 
     override fun onPause() {
         AppVisibility.onActivityPaused()
         super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != LOCAL_NETWORK_REQUEST) return
+        val target = pendingLocalUrl
+        pendingLocalUrl = null
+        val localIndex = permissions.indexOf(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        val localGranted = localIndex < 0 || grantResults.getOrNull(localIndex) == PackageManager.PERMISSION_GRANTED
+        if (!localGranted) {
+            loadError = getString(R.string.error_local_network)
+            updateStatus()
+            showErrorPanel(loadError!!, offerAppSettings = true)
+            return
+        }
+        val page = target ?: settings.baseUrl ?: return
+        hideOverlay()
+        loadError = null
+        loadPage(page)
     }
 
     @Deprecated("Keeps the WebView alive; Android 13+ still routes the legacy callback.")
@@ -147,14 +176,54 @@ class MainActivity : Activity() {
         hideOverlay()
         loadError = null
         startKeepAlive()
+        connectTo(baseUrl)
+    }
+
+    /**
+     * Loads the page once every runtime permission the connection needs is granted.
+     * Android 17 blocks LAN traffic for apps targeting SDK 37, and the WebView
+     * inherits that decision, so a missing ACCESS_LOCAL_NETWORK shows up as
+     * ERR_LOCAL_NETWORK_PERMISSION_MISSING instead of a network error.
+     */
+    private fun connectTo(target: String) {
+        val missing = requiredPermissions()
+        if (missing.isEmpty()) {
+            loadPage(target)
+            return
+        }
+        pendingLocalUrl = target
+        requestPermissions(missing.toTypedArray(), LOCAL_NETWORK_REQUEST)
+    }
+
+    private fun requiredPermissions(): List<String> {
+        val missing = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 37
+            && checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing += Manifest.permission.ACCESS_LOCAL_NETWORK
+        }
         if (Build.VERSION.SDK_INT >= 33
             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             && !settings.notificationsAsked
         ) {
             settings.notificationsAsked = true
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            missing += Manifest.permission.POST_NOTIFICATIONS
         }
-        loadPage(baseUrl)
+        return missing
+    }
+
+    private fun localNetworkGranted(): Boolean =
+        Build.VERSION.SDK_INT < 37
+            || checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+            )
+        } catch (error: Exception) {
+            Log.w(Notifier.TAG, "app settings unavailable", error)
+        }
     }
 
     private fun loadPage(baseUrl: String) {
@@ -189,7 +258,7 @@ class MainActivity : Activity() {
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = "$userAgentString DshNotifier/1.0"
+            userAgentString = "$userAgentString DshNotifier/1.0.1"
         }
         web.addJavascriptInterface(DshBridge(this), "DshNotify")
         web.webViewClient = object : WebViewClient() {
@@ -218,9 +287,12 @@ class MainActivity : Activity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
                 pageLoaded = false
-                loadError = error.description?.toString() ?: getString(R.string.error_generic)
+                val description = error.description?.toString()
+                val blocked = !localNetworkGranted()
+                    || description?.contains("ERR_LOCAL_NETWORK_PERMISSION_MISSING") == true
+                loadError = if (blocked) getString(R.string.error_local_network) else description ?: getString(R.string.error_generic)
                 updateStatus()
-                showErrorPanel(loadError!!)
+                showErrorPanel(loadError!!, offerAppSettings = blocked)
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
@@ -507,13 +579,7 @@ class MainActivity : Activity() {
             val target = if (raw.contains("://")) raw.trim() else "http://${raw.trim()}"
             hideOverlay()
             startKeepAlive()
-            if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                settings.notificationsAsked = true
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            }
-            loadPage(target)
+            connectTo(target)
         }
         sheet.addView(connectButton, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
         sheet.addView(hint)
@@ -521,14 +587,18 @@ class MainActivity : Activity() {
         showOverlay(scrim)
     }
 
-    private fun showErrorPanel(message: String) {
+    private fun showErrorPanel(message: String, offerAppSettings: Boolean = false) {
         val (scrim, sheet) = card()
         sheet.addView(heading(getString(R.string.error_title)))
         sheet.addView(body(message))
         sheet.addView(button(getString(R.string.retry)) {
             hideOverlay()
-            settings.baseUrl?.let { loadPage(it) }
+            settings.baseUrl?.let { connect(it) }
         })
+        if (offerAppSettings) {
+            sheet.addView(button(getString(R.string.grant_local_network)) { openAppSettings() },
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        }
         sheet.addView(button(getString(R.string.edit_url)) {
             hideOverlay()
             showSetupPanel()
@@ -551,6 +621,13 @@ class MainActivity : Activity() {
             val denied = body(getString(R.string.notice_denied))
             denied.setTextColor(getColor(R.color.bad))
             sheet.addView(denied)
+        }
+
+        if (!localNetworkGranted()) {
+            val denied = body(getString(R.string.notice_local_network))
+            denied.setTextColor(getColor(R.color.bad))
+            sheet.addView(denied)
+            sheet.addView(button(getString(R.string.grant_local_network)) { openAppSettings() })
         }
 
         sheet.addView(body(getString(R.string.panel_url_label)))
@@ -621,5 +698,6 @@ class MainActivity : Activity() {
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        const val LOCAL_NETWORK_REQUEST = 2
     }
 }
