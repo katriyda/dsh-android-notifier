@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Android notifier bridge",
+    "description": "Reports task completion and pending questions, approvals, or plan reviews to the DSH Android app so it can show native system notifications. In an ordinary browser it stays silent and makes no requests.",
+    "detail": "docs/DETAIL.md"
+  }
+}

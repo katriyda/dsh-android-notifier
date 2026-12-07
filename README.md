@@ -1,0 +1,57 @@
+# DSH Android 通知
+
+把 DeepSeek Harness（DSH）网页上的会话状态变成 Android 原生通知：任务完成、需要你回答、等待审批、计划待确认。
+
+两部分组成：
+
+- `notifier-plugin/` —— DSH 客户端插件。读取会话状态，通过 `window.DshNotify` 上报；没有 App 桥接时完全静默，普通浏览器里零副作用。
+- `android/` —— Kotlin 写的极简 WebView 壳。显示 DSH 页面，把上报转成系统通知。
+
+| 通知栏 | 会话 |
+|---|---|
+| ![通知栏](docs/screenshots/notification.png) | ![会话](docs/screenshots/session.png) |
+
+## 安装
+
+### 1. 插件
+
+在 DSH 的 **Plugins → Add plugin** 里选择本仓库的 `notifier-plugin/` 目录，装好后刷新页面。
+
+### 2. App
+
+到 [Releases](../../releases) 下载 `dsh-notifier-*.apk` 侧载安装，或自行构建（见下）。
+
+首次启动粘贴 `dsh web` 启动时打印的**带 `token` 的完整链接**，点「连接」。App 用它完成一次登录，之后只用站点地址重连；令牌不会保存。
+
+## 使用
+
+- 右上角齿轮：重新连接、发送测试通知、锁屏保持连接、跳转电池优化与系统通知设置。
+- 状态圆点：绿 = 页面在线且插件就绪；黄 = 在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。
+- App 在前台时不发系统通知（页内状态点已可见），后台或锁屏才提醒。
+- 点通知会回到对应会话；子智能体、空白会话不通知，同会话 3 秒内最多一条。
+
+## 构建
+
+需要 JDK 21、Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`）。
+
+```sh
+cd android
+./gradlew :app:assembleRelease   # 产出 app/build/outputs/apk/release/
+```
+
+本地已带 `mise.toml`（JDK 21 + Gradle 9.8.1），`mise exec -- ./gradlew :app:assembleDebug` 也可以。
+
+## 发布
+
+推送 `v*` 标签即触发 Actions：构建 release APK 并创建 GitHub Release。日常 push/PR 只跑构建并上传 artifact。
+
+## 限制
+
+- WebView 在后台被系统限流时，通知可能延迟。
+- 插件依赖 DSH 内部的 `uiSession.sessionStatus` 服务；DSH 大版本升级后可能失效，失效时静默降级。
+- release APK 用调试签名，仅供自行侧载；要上架商店请自行配置签名。
+- 不做服务器推送；App 被系统杀死后不再通知。
+
+## 许可
+
+[MIT](LICENSE)

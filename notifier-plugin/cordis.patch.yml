@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-android-notifier
+      name: '@local/dsh-android-notifier'

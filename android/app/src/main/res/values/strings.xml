@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DSH 通知</string>
+
+    <string name="service_title">DSH 正在后台连接</string>
+    <string name="service_text">任务完成和提问会以通知提醒</string>
+
+    <string name="notify_question_title">需要你的回答 · %s</string>
+    <string name="notify_approval_title">等待你审批 · %s</string>
+    <string name="notify_plan_title">计划待确认 · %s</string>
+    <string name="notify_done_title">任务完成 · %s</string>
+    <string name="notify_done_text">点按查看结果</string>
+
+    <string name="channel_attention">需要处理</string>
+    <string name="channel_attention_desc">DSH 在等待你的回答、审批或计划确认</string>
+    <string name="channel_complete">任务完成</string>
+    <string name="channel_complete_desc">DSH 会话任务结束的提醒</string>
+    <string name="channel_service">后台连接</string>
+    <string name="channel_service_desc">保持 DSH 页面在后台继续连接的常驻通知</string>
+
+    <string name="setup_title">连接 DSH</string>
+    <string name="setup_body">粘贴 DSH 启动时打印的完整链接。App 会先打开一次完成登录，之后只用站点地址重连。</string>
+    <string name="url_hint">http://192.168.1.10:3080/?token=…</string>
+    <string name="setup_hint">也可以先跳过，稍后在设置里填写。插件未安装时不会触发通知。</string>
+    <string name="bad_url">这看起来不是完整的 DSH 链接，请粘贴带 http:// 和端口的那一条。</string>
+    <string name="connect">连接</string>
+
+    <string name="open_settings">设置</string>
+    <string name="panel_title">连接设置</string>
+    <string name="panel_url_label">站点地址</string>
+    <string name="reconnect">重新连接</string>
+    <string name="test_notification">发送测试通知</string>
+    <string name="keep_awake">锁屏保持连接（更耗电）</string>
+    <string name="battery_settings">忽略电池优化设置</string>
+    <string name="notification_settings">系统通知设置</string>
+    <string name="notice_denied">通知未授权：请在系统设置里允许通知，否则收不到提醒。</string>
+    <string name="panel_note">圆点：绿 = 页面在线且插件已响应；黄 = 页面在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。</string>
+    <string name="exit">收起面板</string>
+    <string name="quit">退出应用</string>
+
+    <string name="status_ready">已连接，插件就绪，通知已生效</string>
+    <string name="status_no_plugin">页面已连接，但插件未响应</string>
+    <string name="status_offline">未连接</string>
+    <string name="status_error">加载失败</string>
+
+    <string name="error_title">页面加载失败</string>
+    <string name="error_generic">无法连接到 DSH 站点，请确认地址和网络。</string>
+    <string name="error_auth">登录信息已失效。请在设置里重新粘贴带令牌的启动链接。</string>
+    <string name="retry">重试</string>
+    <string name="edit_url">修改地址</string>
+</resources>
