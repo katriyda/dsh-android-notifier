@@ -52,6 +52,7 @@ class MainActivity : Activity() {
 
     private val settings by lazy { Settings(this) }
     private val notifier by lazy { Notifier(this) }
+    private val downloader by lazy { Downloader(this) }
 
     private var pageLoaded = false
     private var pluginReady = false
@@ -182,6 +183,30 @@ class MainActivity : Activity() {
     fun onPluginReady() {
         pluginReady = true
         updateStatus()
+    }
+
+    /** Called by the bridge when the page starts saving a blob: download. */
+    fun beginDownload(name: String, mimeType: String): String = downloader.begin(name, mimeType)
+
+    fun appendDownload(id: String, base64: String): Boolean = downloader.chunk(id, base64)
+
+    fun endDownload(id: String): Boolean = downloader.finish(id)
+
+    fun cancelDownload(id: String) {
+        downloader.cancel(id)
+    }
+
+    fun failDownload(name: String) {
+        downloader.failed(name)
+    }
+
+    fun downloadFromUrl(url: String, contentDisposition: String, mimeType: String) {
+        downloader.saveUrl(
+            url,
+            contentDisposition.ifBlank { null },
+            mimeType.ifBlank { null },
+            CookieManager.getInstance().getCookie(url),
+        )
     }
 
     /** Called by the bridge for every notification request from the plugin. */
@@ -410,6 +435,10 @@ class MainActivity : Activity() {
             userAgentString = "$userAgentString DshNotifier/$versionName"
         }
         web.addJavascriptInterface(DshBridge(this), "DshNotify")
+        web.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+            // blob:/data: links are streamed by DownloadHook; only network URLs end up here.
+            if (url.startsWith("http")) downloadFromUrl(url, contentDisposition.orEmpty(), mimeType.orEmpty())
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
@@ -426,6 +455,9 @@ class MainActivity : Activity() {
                 Log.i(Notifier.TAG, "PAGE finish ${url?.substringBefore('?')}")
                 Log.i(Notifier.TAG, "COOKIE now=${CookieManager.getInstance().getCookie(url)?.length ?: 0}")
                 pageLoaded = true
+                // The page builds blob: links for its download menu; the hook streams them
+                // to the bridge because WebView silently drops those downloads.
+                web.evaluateJavascript(DownloadHook.SCRIPT, null)
                 updateStatus()
                 pendingSession?.let { session ->
                     pendingSession = null
