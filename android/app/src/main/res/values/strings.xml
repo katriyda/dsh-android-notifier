@@ -48,7 +48,7 @@
     <string name="download_saved">已保存 %s 到系统「下载」</string>
     <string name="download_saved_app">已保存 %s 到 App 下载目录</string>
     <string name="download_failed">下载失败，请重试</string>
-    <string name="panel_note">圆点：绿 = 页面在线且插件已响应；黄 = 页面在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。</string>
+    <string name="panel_note">顶部状态点：绿 = 页面在线且插件已响应；黄 = 页面在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。</string>
     <string name="exit">收起面板</string>
     <string name="quit">退出应用</string>
 

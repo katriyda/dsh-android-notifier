@@ -48,7 +48,6 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
     private lateinit var progress: ProgressBar
-    private lateinit var dot: View
 
     private val settings by lazy { Settings(this) }
     private val notifier by lazy { Notifier(this) }
@@ -62,6 +61,7 @@ class MainActivity : Activity() {
     private var overlay: View? = null
     private var overlayRebuild: ((String?) -> Unit)? = null
     private var gearStatus: TextView? = null
+    private var gearDot: View? = null
     private var gearButton: ImageButton? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
@@ -637,8 +637,8 @@ class MainActivity : Activity() {
     }
 
     private fun updateStatus() {
-        if (::dot.isInitialized) {
-            (dot.background.mutate() as? GradientDrawable)?.setColor(statusColor())
+        gearDot?.let { marker ->
+            (marker.background.mutate() as? GradientDrawable)?.setColor(statusColor())
         }
         gearStatus?.text = statusText()
     }
@@ -658,12 +658,6 @@ class MainActivity : Activity() {
         }
         root.addView(progress, FrameLayout.LayoutParams(MATCH, dp(3), Gravity.TOP))
 
-        dot = View(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(getColor(R.color.bad))
-            }
-        }
         val gear = ImageButton(this).apply {
             setImageResource(R.drawable.ic_gear)
             background = GradientDrawable().apply {
@@ -680,7 +674,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topRight.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) })
         topRight.addView(gear, LinearLayout.LayoutParams(dp(40), dp(40)))
         val topLp = FrameLayout.LayoutParams(WRAP, dp(40)).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -727,6 +720,7 @@ class MainActivity : Activity() {
         overlay = null
         overlayRebuild = null
         gearStatus = null
+        gearDot = null
     }
 
     private fun card(): Pair<FrameLayout, LinearLayout> {
@@ -830,10 +824,25 @@ class MainActivity : Activity() {
         val (scrim, sheet) = card()
         sheet.addView(heading(getString(R.string.panel_title)))
 
+        val statusDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(statusColor())
+            }
+        }
         val status = body(statusText())
         status.setTextColor(statusColor())
+        status.setPadding(0, 0, 0, 0)
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        statusRow.addView(statusDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) })
+        statusRow.addView(status, LinearLayout.LayoutParams(WRAP, WRAP))
+        gearDot = statusDot
         gearStatus = status
-        sheet.addView(status)
+        sheet.addView(statusRow)
 
         if (Build.VERSION.SDK_INT >= 33
             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
