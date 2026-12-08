@@ -1,12 +1,5 @@
 package app.dsh.notify
 
-/**
- * Page-side shim that turns the download menu's blob links into files the app can save.
- *
- * The file actions plugin fetches the bytes and clicks an `<a download=… href="blob:…">`;
- * Chromium WebView drops that click, so the shim reads the blob in chunks and streams it
- * to [DshBridge]. http(s) links are left alone and reach the WebView download listener.
- */
 object DownloadHook {
 
     val SCRIPT: String = """

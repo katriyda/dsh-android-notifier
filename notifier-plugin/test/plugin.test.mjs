@@ -3,7 +3,6 @@ import test from 'node:test'
 
 import { apply } from '../index.js'
 
-/** Minimal stand-ins for the cordis context, an HTTP request and an HTTP response. */
 function harness({ sessions = [], openTurns = [], now = () => Date.now() } = {}) {
   const routes = new Map()
   const listeners = new Map()

@@ -17,12 +17,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Keeps the push connection alive and owns the status island.
- *
- * The island is the foreground-service notification itself (fixed id `1001`): one
- * aggregated notification instead of one per session, updated in place.
- */
 class NotifyService : Service(), PushListener {
 
     companion object {
@@ -62,6 +56,7 @@ class NotifyService : Service(), PushListener {
     private var wakeLock: PowerManager.WakeLock? = null
     private var push: DshPushClient? = null
     private var heartbeat: Job? = null
+    private var previewRefresh: Job? = null
     private var dwellRefresh: Job? = null
     private var offlineRefresh: Job? = null
     private var disconnectedSince = 0L
@@ -104,10 +99,16 @@ class NotifyService : Service(), PushListener {
                 }
             }
             ACTION_TEST_ISLAND -> {
-                Log.i(Notifier.TAG, "ISLAND test seeded")
+                Log.i(Notifier.TAG, "ISLAND preview seeded")
                 registry.injectTest()
                 reposts = 0
                 refresh()
+                previewRefresh?.cancel()
+                previewRefresh = scope.launch {
+                    delay(IslandRegistry.PREVIEW_MS + 500L)
+                    registry.clearDemo()
+                    refresh()
+                }
             }
         }
         startIsland()
@@ -118,7 +119,6 @@ class NotifyService : Service(), PushListener {
         return START_STICKY
     }
 
-    /** Puts the island (or the old service notice) up as the foreground notification. */
     private fun startIsland() {
         val notification = foregroundNotification()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -143,7 +143,6 @@ class NotifyService : Service(), PushListener {
         return notifier.islandNotification(model, connected, Notifier.hostOf(settings.baseUrl))
     }
 
-    /** The island hides a short drop so a socket reopen does not flash "已断开". */
     private fun connectedOrGrace(): Boolean {
         if (!settings.offlineAlert) return true
         if (PushRuntime.connected.value) return true
@@ -169,7 +168,6 @@ class NotifyService : Service(), PushListener {
         }
     }
 
-    /** Nothing else re-renders the island when a silent connection loss crosses the grace window. */
     private fun scheduleOfflineRefresh() {
         if (offlineRefresh?.isActive == true) return
         offlineRefresh = scope.launch {
@@ -178,7 +176,6 @@ class NotifyService : Service(), PushListener {
         }
     }
 
-    /** A finished session falls back to "待命" once its dwell elapses, without waiting for a heartbeat. */
     private fun scheduleDwellRefresh(model: IslandModel) {
         dwellRefresh?.cancel()
         val dwellMs = settings.doneDwellSec * 1000L
@@ -215,8 +212,6 @@ class NotifyService : Service(), PushListener {
         }
     }
 
-    // ---------------------------------------------------------------- push listener
-
     override fun onEvent(event: PushEvent) {
         Log.i(Notifier.TAG, "PUSH event kind=${event.kind} session=${event.sessionId} seq=${event.seq}")
         registry.applyEvent(event)
@@ -236,8 +231,6 @@ class NotifyService : Service(), PushListener {
         refresh()
     }
 
-    // ---------------------------------------------------------------- lifecycle
-
     private fun applyWakeLock() {
         val wanted = Settings(this).keepAwake
         if (wanted && wakeLock == null) {
@@ -255,6 +248,8 @@ class NotifyService : Service(), PushListener {
     override fun onDestroy() {
         heartbeat?.cancel()
         heartbeat = null
+        previewRefresh?.cancel()
+        previewRefresh = null
         dwellRefresh?.cancel()
         dwellRefresh = null
         offlineRefresh?.cancel()

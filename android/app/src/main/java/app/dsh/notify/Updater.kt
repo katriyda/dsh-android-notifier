@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Reads the latest GitHub release so the settings panel can offer an upgrade link. */
 object Updater {
 
     private const val API = "https://api.github.com/repos/katriyda/dsh-android-notifier/releases/latest"
@@ -18,7 +17,6 @@ object Updater {
         data object Failed : Outcome
     }
 
-    /** Runs the network call off the UI thread; the callback fires on the calling thread. */
     fun check(installedVersion: String, onDone: (Outcome) -> Unit) {
         Thread {
             val outcome = try {

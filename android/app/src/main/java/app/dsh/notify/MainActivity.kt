@@ -61,8 +61,7 @@ class MainActivity : ComponentActivity() {
         get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // The platform theme decides the system bar scrim colour, which apps can no longer set
-        // directly once they target SDK 35+.
+
         if (nightMode()) setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
@@ -77,7 +76,7 @@ class MainActivity : ComponentActivity() {
             keepAwake = settings.keepAwake,
             versionName = versionName,
             notificationsAllowed = notificationsAllowed(),
-            // Must be in place before buildUi: the overlay reads it once while composing.
+
             gearTopDp = settings.gearTop,
             gearEndDp = settings.gearEnd,
             islandEnabled = settings.islandEnabled,
@@ -128,8 +127,7 @@ class MainActivity : ComponentActivity() {
                     onHideOnLock = { checked -> settings.hideOnLock = checked; ui = ui.copy(hideOnLock = checked); refreshIsland() },
                     onDoneNotify = { checked -> settings.doneNotify = checked; ui = ui.copy(doneNotify = checked) },
                     onOfflineAlert = { checked -> settings.offlineAlert = checked; ui = ui.copy(offlineAlert = checked); refreshIsland() },
-                    onTestIsland = { NotifyService.startTestIsland(this) },
-                    onPromotionSettings = { openPromotionSettings() },
+                    onPreviewIsland = { NotifyService.startTestIsland(this) },
                 )
             },
         )
@@ -173,8 +171,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // uiMode is handled in place so the WebView keeps its page; the system bar chrome has to
-        // be recoloured by hand.
+
         if (nightMode()) setTheme(android.R.style.Theme_Material_NoActionBar) else setTheme(android.R.style.Theme_Material_Light_NoActionBar)
         configureWindow()
     }
@@ -239,10 +236,6 @@ class MainActivity : ComponentActivity() {
         moveTaskToBack(true)
     }
 
-    // The WebView is hosted by a plain FrameLayout rather than a Compose AndroidView: when a
-    // WebView is measured by Compose its CSS viewport collapses to zero, so pages that size
-    // themselves with percentages or viewport units paint blank. Compose only draws the
-    // overlay on top of it.
     private fun buildUi(overlay: @Composable () -> Unit) {
         val root = FrameLayout(this)
         root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -262,8 +255,6 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
     }
-
-    // ---------------------------------------------------------------- debug + downloads
 
     fun beginDownload(name: String, mimeType: String): String = downloader.begin(name, mimeType)
 
@@ -309,14 +300,12 @@ class MainActivity : ComponentActivity() {
         manager.setAcceptCookie(true)
         header.split(";").forEach { part ->
             val pair = part.trim()
-            // No Domain attribute: Chrome rejects domain cookies for IP-address hosts.
+
             if (pair.indexOf('=') > 0) manager.setCookie(baseUrl, "$pair; path=/")
         }
         manager.flush()
         Log.i(Notifier.TAG, "COOKIE storedNames=${manager.getCookie(baseUrl).orEmpty().split(";").map { it.substringBefore('=').trim() }}")
     }
-
-    // ---------------------------------------------------------------- connection
 
     private fun connect(target: String) {
         val base = Settings.normalize(target) ?: run {
@@ -330,12 +319,6 @@ class MainActivity : ComponentActivity() {
         connectTo(target)
     }
 
-    /**
-     * Loads the page once every runtime permission the connection needs is granted.
-     * Android 17 blocks LAN traffic for apps targeting SDK 37, and the WebView
-     * inherits that decision, so a missing ACCESS_LOCAL_NETWORK shows up as
-     * ERR_LOCAL_NETWORK_PERMISSION_MISSING instead of a network error.
-     */
     private fun connectTo(target: String) {
         val missing = requiredPermissions()
         if (missing.isEmpty()) {
@@ -408,8 +391,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- web view
-
     private fun setupWebView() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
@@ -428,7 +409,7 @@ class MainActivity : ComponentActivity() {
         }
         web.addJavascriptInterface(DshBridge(this), "DshNotify")
         web.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-            // blob:/data: links are streamed by DownloadHook; only network URLs end up here.
+
             if (url.startsWith("http")) downloadFromUrl(url, contentDisposition.orEmpty(), mimeType.orEmpty())
         }
         web.webViewClient = object : WebViewClient() {
@@ -446,8 +427,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 Log.i(Notifier.TAG, "PAGE finish ${url?.substringBefore('?')}")
                 pageLoaded = true
-                // The page builds blob: links for its download menu; the hook streams them
-                // to the bridge because WebView silently drops those downloads.
+
                 web.evaluateJavascript(DownloadHook.SCRIPT, null)
                 refreshStatus()
                 pendingSession?.let { session ->
@@ -499,7 +479,7 @@ class MainActivity : ComponentActivity() {
                 callback: ValueCallback<Array<Uri>>,
                 params: FileChooserParams,
             ): Boolean {
-                // The page's <input type="file"> only works when this is implemented.
+
                 fileChooserCallback?.onReceiveValue(null)
                 fileChooserCallback = callback
                 val mimeTypes = params.acceptTypes.orEmpty()
@@ -535,8 +515,6 @@ class MainActivity : ComponentActivity() {
     } catch (_: ActivityNotFoundException) {
         false
     }
-
-    // ---------------------------------------------------------------- session focus
 
     private fun focusSession(sessionId: String) {
         settings.focus(sessionId)
@@ -613,8 +591,6 @@ class MainActivity : ComponentActivity() {
         })();
     """.trimIndent()
 
-    // ---------------------------------------------------------------- status + updates
-
     private fun refreshStatus() {
         val tone = when {
             ui.errorMessage != null || !pageLoaded -> StatusTone.BAD
@@ -647,26 +623,11 @@ class MainActivity : ComponentActivity() {
         ui = ui.copy(islandStatus = islandStatusText(), pluginLegacy = settings.pluginLegacy)
     }
 
-    /** What this phone would actually do with the island, read from the system itself. */
     private fun islandStatusText(): String = when {
         !settings.islandEnabled || !notificationsAllowed() -> getString(R.string.selfcheck_off)
         !Notifier.canPromote(this) -> getString(R.string.selfcheck_plain)
         Build.MANUFACTURER.uppercase() in ISLAND_ROMS -> getString(R.string.selfcheck_rom)
         else -> getString(R.string.selfcheck_chip)
-    }
-
-    private fun openPromotionSettings() {
-        try {
-            val intent = if (Build.VERSION.SDK_INT >= 36) {
-                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
-            } else {
-                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
-            }
-            startActivity(intent)
-        } catch (error: Exception) {
-            Log.w(Notifier.TAG, "promotion settings unavailable", error)
-            openSystemSettings(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, extraPackage = true)
-        }
     }
 
     private fun checkUpdates() {
@@ -693,8 +654,6 @@ class MainActivity : ComponentActivity() {
             Log.w(Notifier.TAG, "update page unavailable", error)
         }
     }
-
-    // ---------------------------------------------------------------- window
 
     private fun nightMode(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

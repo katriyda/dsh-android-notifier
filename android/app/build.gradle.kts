@@ -6,8 +6,6 @@ plugins {
 
 apply(plugin = "org.jetbrains.kotlin.plugin.compose")
 
-// Release signing comes from the environment so that no key material lives in the repository.
-// CI provides DSH_KEYSTORE_BASE64; locally DSH_KEYSTORE_FILE may point at the keystore instead.
 val keystoreBase64: String? = System.getenv("DSH_KEYSTORE_BASE64")?.trim()?.takeIf { it.isNotEmpty() }
 val keystorePath: String? = System.getenv("DSH_KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
 val storePasswordValue: String? = System.getenv("DSH_KEYSTORE_PASSWORD")
@@ -44,8 +42,8 @@ android {
         applicationId = "app.dsh.notify"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.4.0"
+        versionCode = 10
+        versionName = "1.4.1"
     }
 
     signingConfigs {
@@ -68,8 +66,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
-            // Sideloaded release builds only ship the 64-bit image; debug keeps every ABI so the
-            // x86_64 emulator still runs.
+
             ndk {
                 abiFilters += "arm64-v8a"
             }
@@ -88,7 +85,7 @@ android {
     packaging {
         resources {
             excludes += setOf(
-                // Kotlin metadata for reflection; this app never reflects on Kotlin types.
+
                 "/kotlin/**",
                 "DebugProbesKt.bin",
                 "META-INF/version-control-info.textproto",

@@ -1,18 +1,9 @@
 #!/usr/bin/env node
-/**
- * Minimal stand-in for the notifier plugin, used by the device E2E run.
- *
- * It speaks the same three endpoints as `notifier-plugin/index.js` (stream, poll,
- * state) but with a scripted timeline instead of DSH events, so acceptance items
- * (counts, primary choice, row order, chip length) can be driven deterministically:
- *
- *   curl -XPOST localhost:3199/_mock/reset
- *   curl -XPOST localhost:3199/_mock/event -d '{"type":"running","session":"a","title":"重构通知模块"}'
- */
+
 import http from 'node:http'
 
 const PORT = Number(process.env.PORT ?? 3199)
-// LEGACY=1 simulates the 0.1.x plugin: no /state snapshot and no v2 event kinds.
+
 const LEGACY = process.env.LEGACY === '1'
 
 const sessions = new Map()

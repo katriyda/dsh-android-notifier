@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -69,7 +70,6 @@ enum class Panel { None, Setup, Error, Gear }
 
 private val GearSize = 40.dp
 
-/** Drag bookkeeping for the settings circle; owned by a gesture, never read in composition. */
 private class GearDrag {
     var anchorX = 0f
     var anchorY = 0f
@@ -173,8 +173,7 @@ fun DshApp(
     onHideOnLock: (Boolean) -> Unit,
     onDoneNotify: (Boolean) -> Unit,
     onOfflineAlert: (Boolean) -> Unit,
-    onTestIsland: () -> Unit,
-    onPromotionSettings: () -> Unit,
+    onPreviewIsland: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
     Box(Modifier.fillMaxSize()) {
@@ -188,8 +187,7 @@ fun DshApp(
             var topPx by remember { mutableFloatStateOf(with(density) { state.gearTopDp.dp.toPx() }) }
             var endPx by remember { mutableFloatStateOf(with(density) { state.gearEndDp.dp.toPx() }) }
             val drag = remember { GearDrag() }
-            // Rotation and inset changes resize the container without touching the stored dp,
-            // so the circle has to be pulled back inside the new bounds.
+
             LaunchedEffect(maxTop, maxEnd) {
                 topPx = topPx.coerceIn(0f, maxTop)
                 endPx = endPx.coerceIn(0f, maxEnd)
@@ -210,9 +208,7 @@ fun DshApp(
                         color = if (dark) Color(0x33FFFFFF) else Color(0x22000000),
                         shape = CircleShape,
                     )
-                    // Screen coordinates, not node coordinates: the node is moved by the drag
-                    // itself, so positions relative to it cancel out the movement and the circle
-                    // sticks to the finger in jumps instead of following it.
+
                     .pointerInteropFilter { event ->
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
@@ -227,8 +223,7 @@ fun DshApp(
                                     val dx = event.rawX - drag.anchorX
                                     val dy = event.rawY - drag.anchorY
                                     if (dx * dx + dy * dy > touchSlop * touchSlop) {
-                                        // Re-anchor where the slop is crossed so the circle
-                                        // starts moving from under the finger, without a jump.
+
                                         drag.dragging = true
                                         drag.anchorX = event.rawX
                                         drag.anchorY = event.rawY
@@ -297,7 +292,7 @@ fun DshApp(
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(
-                        // Taps on the panel itself must not fall through to the scrim behind it.
+
                         modifier = Modifier.pointerInput(Unit) { detectTapGestures {} },
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -342,8 +337,7 @@ fun DshApp(
                                     onHideOnLock = onHideOnLock,
                                     onDoneNotify = onDoneNotify,
                                     onOfflineAlert = onOfflineAlert,
-                                    onTestIsland = onTestIsland,
-                                    onPromotionSettings = onPromotionSettings,
+                                    onPreviewIsland = onPreviewIsland,
                                 )
                                 Panel.None -> Unit
                             }
@@ -421,6 +415,7 @@ private fun GearPanel(
     dark: Boolean,
     onReconnect: () -> Unit,
     onTestNotification: () -> Unit,
+    onPreviewIsland: () -> Unit,
     onKeepAwake: (Boolean) -> Unit,
     onBatterySettings: () -> Unit,
     onNotificationSettings: () -> Unit,
@@ -435,8 +430,6 @@ private fun GearPanel(
     onHideOnLock: (Boolean) -> Unit,
     onDoneNotify: (Boolean) -> Unit,
     onOfflineAlert: (Boolean) -> Unit,
-    onTestIsland: () -> Unit,
-    onPromotionSettings: () -> Unit,
 ) {
     PanelTitle(stringResource(R.string.panel_title))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -447,49 +440,45 @@ private fun GearPanel(
                 .background(toneColor(state.statusTone, dark)),
         )
         Spacer(Modifier.width(8.dp))
-        Text(state.statusText, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+        Text(state.statusText, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
     }
-    if (!state.notificationsAllowed) {
-        PanelBody(stringResource(R.string.notice_denied))
-    }
-    Spacer(Modifier.height(10.dp))
+    if (!state.notificationsAllowed) Hint(stringResource(R.string.notice_denied))
+
+    Spacer(Modifier.height(12.dp))
     Button(onClick = onReconnect, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.reconnect)) }
     Spacer(Modifier.height(6.dp))
     OutlinedButton(onClick = onTestNotification, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.test_notification))
     }
     Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.keep_awake),
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(checked = state.keepAwake, onCheckedChange = onKeepAwake)
+    FilledTonalButton(onClick = onPreviewIsland, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.preview_island))
     }
-    TextButton(onClick = onBatterySettings, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.battery_settings))
-    }
-    TextButton(onClick = onNotificationSettings, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.notification_settings))
-    }
-    Spacer(Modifier.height(10.dp))
-    SectionLabel(stringResource(R.string.island_channel_name))
+    Hint(stringResource(R.string.preview_hint))
+
+    Spacer(Modifier.height(14.dp))
+    SectionLabel(stringResource(R.string.section_alerts))
+    SettingRow(stringResource(R.string.settings_per_session), state.perSessionAlert, onPerSessionAlert)
+    Hint(stringResource(R.string.settings_per_session_hint))
+    SettingRow(stringResource(R.string.settings_done_notify), state.doneNotify, onDoneNotify)
+    SettingRow(stringResource(R.string.settings_offline_alert), state.offlineAlert, onOfflineAlert)
+    SettingRow(stringResource(R.string.settings_quiet), state.quietEnabled, onQuiet)
+    Hint(stringResource(R.string.settings_quiet_hint))
+
+    Spacer(Modifier.height(14.dp))
+    SectionLabel(stringResource(R.string.section_island))
     SettingRow(stringResource(R.string.settings_island), state.islandEnabled, onIslandEnabled)
     if (!state.islandEnabled) {
         Hint(stringResource(R.string.settings_island_off_fallback))
+    } else {
+        Hint(stringResource(R.string.settings_island_hint))
     }
-    if (state.islandHint) {
-        Hint(stringResource(R.string.settings_island_plain_hint))
-    }
-    SettingRow(stringResource(R.string.settings_per_session), state.perSessionAlert, onPerSessionAlert)
-    Hint(stringResource(R.string.settings_per_session_hint))
-    Spacer(Modifier.height(6.dp))
+    if (state.islandHint) Hint(stringResource(R.string.settings_island_plain_hint))
     Text(
         stringResource(R.string.settings_done_dwell),
         fontSize = 14.sp,
         color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(top = 6.dp),
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         for (option in listOf(0, 15, 60)) {
@@ -509,23 +498,25 @@ private fun GearPanel(
             }
         }
     }
-    SettingRow(stringResource(R.string.settings_quiet), state.quietEnabled, onQuiet)
-    Hint(stringResource(R.string.settings_quiet_hint))
+    Hint(stringResource(R.string.settings_done_dwell_hint))
     SettingRow(stringResource(R.string.settings_hide_lock), state.hideOnLock, onHideOnLock)
     Hint(stringResource(R.string.settings_hide_lock_hint))
-    SettingRow(stringResource(R.string.settings_done_notify), state.doneNotify, onDoneNotify)
-    SettingRow(stringResource(R.string.settings_offline_alert), state.offlineAlert, onOfflineAlert)
-    Spacer(Modifier.height(10.dp))
-    SectionLabel(stringResource(R.string.selfcheck_title))
+
+    Spacer(Modifier.height(14.dp))
+    SectionLabel(stringResource(R.string.section_background))
+    SettingRow(stringResource(R.string.keep_awake), state.keepAwake, onKeepAwake)
+    TextButton(onClick = onNotificationSettings, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.notification_settings))
+    }
+    TextButton(onClick = onBatterySettings, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.battery_settings))
+    }
+
+    Spacer(Modifier.height(14.dp))
+    SectionLabel(stringResource(R.string.section_other))
     Text(state.islandStatus, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-    TextButton(onClick = onPromotionSettings) { Text(stringResource(R.string.selfcheck_action)) }
-    OutlinedButton(onClick = onTestIsland, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.test_island))
-    }
-    if (state.pluginLegacy) {
-        Hint(stringResource(R.string.plugin_legacy))
-    }
-    Spacer(Modifier.height(10.dp))
+    if (state.pluginLegacy) Hint(stringResource(R.string.plugin_legacy))
+    Spacer(Modifier.height(6.dp))
     Text(
         stringResource(R.string.version_label, state.versionName),
         fontSize = 13.sp,

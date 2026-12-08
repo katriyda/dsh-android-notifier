@@ -10,7 +10,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** One push event published by the DSH plugin. */
 data class PushEvent(
     val seq: Long,
     val timeMs: Long,
@@ -23,18 +22,14 @@ data class PushEvent(
     val startedAtMs: Long = 0,
 )
 
-/** What the push client reports to the service besides plain connectivity. */
 interface PushListener {
     fun onEvent(event: PushEvent)
 
-    /** Replaces the island registry with the plugin's authoritative snapshot. */
     fun onSnapshot(seq: Long, sessions: List<SnapshotSession>)
 
-    /** The plugin does not speak the island protocol (it predates `/state` and the v2 stream). */
     fun onProtocolLegacy()
 }
 
-/** In-process connection state shared by the service and the screen. */
 object PushRuntime {
     val connected = MutableStateFlow(false)
 
@@ -43,13 +38,6 @@ object PushRuntime {
     }
 }
 
-/**
- * Reads the DSH plugin's push endpoint and hands the events to the island registry.
- *
- * The stream is a plain `text/event-stream` over a long-lived HTTP GET, so it is read with
- * [HttpURLConnection] on a dedicated thread: no HTTP client dependency is needed for one
- * endpoint, and the socket can be torn down by cancelling the connection.
- */
 class DshPushClient(
     private val context: Context,
     private val baseUrl: String,
@@ -63,7 +51,6 @@ class DshPushClient(
     @Volatile
     private var connection: HttpURLConnection? = null
 
-    /** Events at or below this sequence are already covered by the snapshot. */
     private var snapshotFloor = -1L
 
     private var thread: Thread? = null
@@ -85,7 +72,6 @@ class DshPushClient(
         PushRuntime.markConnected(false)
     }
 
-    /** A wifi switch must reopen the stream at once instead of waiting out the backoff. */
     private fun watchNetwork() {
         if (networkCallback != null) return
         try {
@@ -132,7 +118,7 @@ class DshPushClient(
             }
             if (!running) return
             PushRuntime.markConnected(false)
-            // A stream that had opened and then ended is a server-side close; reconnect quickly.
+
             attempt = if (opened) 0 else minOf(attempt + 1, MAX_ATTEMPT)
             val delay = if (attempt == 0) RECONNECT_MS else minOf(BACKOFF_MS * attempt, MAX_BACKOFF_MS)
             try {
@@ -143,7 +129,6 @@ class DshPushClient(
         }
     }
 
-    /** Streams events until the server closes or the client stops; true means the stream opened. */
     private fun stream(): Boolean {
         refreshSnapshot()
         val since = settings.cursor
@@ -184,10 +169,6 @@ class DshPushClient(
         }
     }
 
-    /**
-     * Fetches `/state` before every (re)connect: the registry is replaced wholesale, so a
-     * reconnect after a missed window cannot keep ghost sessions from before.
-     */
     private fun refreshSnapshot() {
         val url = root() + "/_dsh-notify/state"
         val http = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -251,7 +232,7 @@ class DshPushClient(
         val sessionId = json.optString("sessionId")
         if (sessionId.isBlank()) return
         if (seq <= snapshotFloor) {
-            // A replay from before the snapshot would roll the island backwards.
+
             if (seq > settings.cursor) settings.cursor = seq
             return
         }
@@ -268,7 +249,7 @@ class DshPushClient(
             startedAtMs = startedAt,
         )
         listener.onEvent(event)
-        // Advance only after the event is applied so a crash cannot silently drop it.
+
         settings.cursor = seq
     }
 
@@ -284,7 +265,6 @@ class DshPushClient(
         private const val MAX_BACKOFF_MS = 4_000L
         private const val MAX_ATTEMPT = 12
 
-        /** Fetch the backlog once; used by the periodic catch-up job. */
         fun poll(context: Context, baseUrl: String): Int {
             val settings = Settings(context)
             val notifier = Notifier(context)

@@ -5,7 +5,6 @@ import android.app.job.JobService
 import android.util.Log
 import kotlin.concurrent.thread
 
-/** Periodic catch-up fetch: covers notifications missed while the app process was killed. */
 class PushCatchUpJob : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {

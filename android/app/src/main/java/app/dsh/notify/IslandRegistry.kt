@@ -1,15 +1,11 @@
 package app.dsh.notify
 
-/** Phase of one session on the status island. */
 enum class Phase { IDLE, RUNNING, AWAITING, DONE, ERROR }
 
-/** What a waiting session waits for. */
 enum class AskKind { QUESTION, APPROVAL, PLAN }
 
-/** What the island as a whole is showing. */
 enum class Overall { OFFLINE, AWAITING, RUNNING, DONE, ERROR, IDLE }
 
-/** One line of the island's expanded list. */
 enum class RowKind { APPROVAL, QUESTION, PLAN, RUNNING, DONE, ERROR }
 
 data class SessionRef(
@@ -39,9 +35,9 @@ data class IslandModel(
     val rows: List<IslandRow>,
     val moreCount: Int,
     val errorSummary: String?,
+    val demo: Boolean = false,
 )
 
-/** One session as reported by the plugin's `/state` snapshot. */
 data class SnapshotSession(
     val id: String,
     val title: String,
@@ -52,13 +48,6 @@ data class SnapshotSession(
     val updatedAt: Long,
 )
 
-/**
- * Aggregates push events and `/state` snapshots into one island model.
- *
- * The registry is the only writer of per-session state; the push thread feeds it
- * events and the service asks for a model after every change. All entry points are
- * synchronized because the push thread, the heartbeat and the UI thread all touch it.
- */
 class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) {
 
     private class TestSession(
@@ -83,6 +72,8 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
 
     private val lock = Any()
     private val sessions = HashMap<String, SessionState>()
+    private val demoIds = mutableSetOf<String>()
+    private var demoUntil = 0L
     private var numberCounter = 0
     private var primaryId: String? = null
     private var primaryLockUntil = 0L
@@ -91,10 +82,9 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
     var snapshotFloor: Long = -1L
         private set
 
-    /** Applies one push event; unknown kinds are ignored so an old plugin cannot break the island. */
     fun applyEvent(event: PushEvent) {
         synchronized(lock) {
-            // Local receive time drives the dwell; the server clock may run slightly ahead.
+            if (demoIds.isNotEmpty()) clearDemo()
             val now = clock()
             val eventTime = if (event.timeMs > 0) minOf(event.timeMs, now) else now
             val state = sessions[event.sessionId] ?: newState(event.sessionId)
@@ -111,8 +101,7 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
                 "turn-end" -> {
                     val failed = event.reason == "failed"
                     if (!failed && state.phase == Phase.RUNNING && now - state.runSinceMs < MICRO_TURN_MS) {
-                        // A turn that ended almost as soon as it started never becomes a
-                        // completion on the island; it would only make the island flicker.
+
                         sessions.remove(state.id)
                         return@synchronized
                     }
@@ -142,7 +131,6 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
         }
     }
 
-    /** Replaces the registry with the plugin's snapshot, keeping labels of sessions that continue. */
     fun replaceFromSnapshot(seq: Long, snapshot: List<SnapshotSession>) {
         synchronized(lock) {
             val now = clock()
@@ -173,21 +161,24 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
             }
             sessions.clear()
             sessions.putAll(next)
+            demoIds.clear()
+            demoUntil = 0L
             snapshotFloor = seq
         }
     }
 
-    /** Seeds three sessions (two waiting, one running) so the user can see the target form. */
     fun injectTest() {
         synchronized(lock) {
+            clearDemo()
             val now = clock()
             val samples = listOf(
-                TestSession("test-await-approval", "重构通知模块", AskKind.APPROVAL, now - 12 * 60_000L, "允许执行 git push"),
-                TestSession("test-await-question", "部署到测试环境", AskKind.QUESTION, now - 3 * 60_000L, "部署到测试环境并运行冒烟测试"),
-                TestSession("test-running", "修复登录白屏", null, now - 151_000L, "正在改 Notifier.kt"),
+                TestSession("test-await-approval", "审批示例", AskKind.APPROVAL, now - 60_000L, "示例：修改完成后是否推送"),
+                TestSession("test-await-question", "回答示例", AskKind.QUESTION, now - 30_000L, "示例：先部署测试环境还是直接上线"),
+                TestSession("test-running", "运行示例", null, now - 20_000L, "示例：正在修改设置面板"),
             )
             for (sample in samples) {
                 val state = newState(sample.id)
+                demoIds.add(sample.id)
                 assignLabel(state, sample.title)
                 state.updatedAt = now
                 if (sample.kind == null) {
@@ -201,16 +192,25 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
                     state.summary = sample.summary
                 }
             }
+            demoUntil = now + PREVIEW_MS
         }
     }
 
-    /** Number of sessions the registry knows; used by the self-check panel. */
+    fun clearDemo() {
+        synchronized(lock) {
+            for (id in demoIds) sessions.remove(id)
+            demoIds.clear()
+            demoUntil = 0L
+        }
+    }
+
     fun size(): Int = synchronized(lock) { sessions.size }
 
-    /** Drops the registry (the push connection was reset). */
     fun clear() {
         synchronized(lock) {
             sessions.clear()
+            demoIds.clear()
+            demoUntil = 0L
             primaryId = null
             primaryLockUntil = 0L
             snapshotFloor = -1L
@@ -219,6 +219,7 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
 
     fun build(now: Long, dwellMs: Long, connected: Boolean, focusSession: String?): IslandModel {
         synchronized(lock) {
+            if (demoUntil > 0L && now >= demoUntil) clearDemo()
             prune(now)
             for (state in sessions.values) {
                 if ((state.phase == Phase.DONE || state.phase == Phase.ERROR) && now - state.updatedAt > dwellMs) {
@@ -271,11 +272,10 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
                 rows = rows,
                 moreCount = moreCount,
                 errorSummary = primary?.takeIf { it.phase == Phase.ERROR }?.summary?.takeIf { it.isNotEmpty() },
+                demo = demoIds.isNotEmpty(),
             )
         }
     }
-
-    // ---------------------------------------------------------------- internals
 
     private fun newState(id: String): SessionState {
         val state = SessionState(id)
@@ -334,8 +334,7 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
             primaryLockUntil = 0
             return null
         }
-        // The lock keeps the title from bouncing between sessions that started within
-        // milliseconds of each other; a higher-priority arrival or a tap overrides it.
+
         val keep = current != null && current.id != desired.id &&
             now < primaryLockUntil &&
             !(desired.phase == Phase.AWAITING && current.phase != Phase.AWAITING) &&
@@ -381,12 +380,12 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
 
     companion object {
         const val MAX_ROWS = 4
+        const val PREVIEW_MS = 12_000L
         private const val MAX_SESSIONS = 32
         private const val IDLE_TTL_MS = 30 * 60_000L
         private const val MICRO_TURN_MS = 2_000L
         private const val PRIMARY_LOCK_MS = 30_000L
 
-        /** Truncates a DSH title to the island's 12-character label. */
         fun labelText(title: String): String {
             val collapsed = title.replace(Regex("\\s+"), " ").trim()
             return if (collapsed.length > 12) collapsed.take(11) + "…" else collapsed

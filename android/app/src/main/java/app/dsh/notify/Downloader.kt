@@ -19,13 +19,6 @@ import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Saves files the page hands over through its download menu.
- *
- * Chromium WebView can read those blob: URLs but cannot save them, so the page streams
- * the bytes in base64 chunks through [DshBridge] and this class writes them into the
- * system Downloads collection (API 29+) or the app's own files directory on older systems.
- */
 class Downloader(private val context: Context) {
 
     private class Sink(val displayName: String, val uri: Uri?, val file: File?, val stream: OutputStream)
@@ -96,7 +89,6 @@ class Downloader(private val context: Context) {
         Log.w(Notifier.TAG, "download failed for ${cleanName(name)}")
     }
 
-    /** Downloads an http(s) URL the WebView could not render itself, e.g. a file link. */
     fun saveUrl(url: String, contentDisposition: String?, mimeType: String?, cookie: String?) {
         if (!URLUtil.isNetworkUrl(url)) {
             Log.w(Notifier.TAG, "download url rejected")

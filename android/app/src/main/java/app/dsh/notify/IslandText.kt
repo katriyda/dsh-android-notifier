@@ -2,15 +2,14 @@ package app.dsh.notify
 
 import android.content.Context
 
-/** Turns an [IslandModel] into the island's fixed set of strings (PRD 6.2/6.3/6.4). */
 object IslandText {
 
     private const val CHIP_LIMIT = 7
     private const val TITLE_LIMIT = 20
     private const val BODY_LIMIT = 24
 
-    /** L1 chip text; null means "no text", which lets the system draw the chronometer instead. */
     fun chip(context: Context, model: IslandModel): String? {
+        if (model.demo) return context.getString(R.string.island_chip_preview)
         val text = when (model.overall) {
             Overall.OFFLINE -> context.getString(R.string.island_chip_offline)
             Overall.AWAITING -> if (model.awaitingCount >= 2) {
@@ -35,6 +34,7 @@ object IslandText {
     }
 
     fun title(context: Context, model: IslandModel): String {
+        if (model.demo) return context.getString(R.string.island_title_preview)
         val text = when (model.overall) {
             Overall.OFFLINE -> context.getString(R.string.island_title_offline)
             Overall.AWAITING -> if (model.awaitingCount >= 2 || model.primary == null) {
@@ -70,6 +70,7 @@ object IslandText {
     }
 
     fun body(context: Context, model: IslandModel, host: String, now: Long = System.currentTimeMillis()): String {
+        if (model.demo) return context.getString(R.string.island_body_preview)
         val main = when (model.overall) {
             Overall.OFFLINE -> context.getString(R.string.island_body_offline, host)
             Overall.AWAITING -> if (model.awaitingCount >= 2) {
@@ -127,7 +128,6 @@ object IslandText {
         }
     }
 
-    /** L3 list: at most four session rows plus one folded row. */
     fun expanded(context: Context, model: IslandModel, now: Long = System.currentTimeMillis()): String {
         val lines = mutableListOf<String>()
         for (row in model.rows) {
@@ -145,8 +145,9 @@ object IslandText {
         return lines.joinToString("\n")
     }
 
-    /** Lock-screen text when private content is hidden: state and counts only, never a session name. */
-    fun publicTitle(context: Context, model: IslandModel): String = when (model.overall) {
+    fun publicTitle(context: Context, model: IslandModel): String = if (model.demo) {
+        context.getString(R.string.island_public_preview)
+    } else when (model.overall) {
         Overall.OFFLINE -> context.getString(R.string.island_public_offline)
         Overall.AWAITING -> context.getString(R.string.island_public_awaiting)
         Overall.RUNNING -> context.getString(R.string.island_public_running)
@@ -155,7 +156,9 @@ object IslandText {
         Overall.IDLE -> context.getString(R.string.island_public_idle)
     }
 
-    fun publicBody(context: Context, model: IslandModel): String = when (model.overall) {
+    fun publicBody(context: Context, model: IslandModel): String = if (model.demo) {
+        context.getString(R.string.island_body_preview)
+    } else when (model.overall) {
         Overall.AWAITING -> context.getString(R.string.island_title_awaiting_n, model.awaitingCount)
         Overall.RUNNING -> context.getString(R.string.island_title_running_many, model.runningCount)
         Overall.DONE, Overall.ERROR -> context.getString(R.string.island_body_done_n, model.doneCount)
@@ -172,7 +175,6 @@ object IslandText {
         RowKind.ERROR -> context.getString(R.string.island_l3_error)
     }
 
-    /** "12 分钟" / "1 小时 05 分" / "刚刚": how long something has been going on. */
     fun elapsed(context: Context, sinceMs: Long, now: Long): String {
         val seconds = ((now - sinceMs).coerceAtLeast(0)) / 1000
         return when {
@@ -182,7 +184,6 @@ object IslandText {
         }
     }
 
-    /** "02:31": the chronometer form used for running sessions. */
     fun duration(context: Context, sinceMs: Long, now: Long): String {
         val seconds = ((now - sinceMs).coerceAtLeast(0)) / 1000
         return if (seconds < 3600) {

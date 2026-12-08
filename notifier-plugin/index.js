@@ -1,20 +1,3 @@
-/**
- * Server-side session watcher for the DSH Android app.
- *
- * The DSH web process already holds every session log, so notifications are
- * detected here instead of in the page: the Android app keeps one native
- * connection and posts system notifications even while its WebView is
- * background-throttled or gone. Events are also buffered on this side so a
- * client that was offline can catch up with `since=<seq>`.
- *
- * Besides single events, the plugin keeps an in-memory registry of per-session
- * phases. `/state` serves that registry (plus any session whose turn is still
- * open) so an app that just (re)started can rebuild its status island instead
- * of waiting for the next event.
- *
- * @module @local/dsh-android-notifier
- */
-
 export const name = 'dsh-android-notifier'
 export const inject = ['sessions', 'agents', 'webServer']
 
@@ -28,20 +11,17 @@ const HEARTBEAT_MS = 20_000
 const MIN_GAP_MS = 3000
 const SUMMARY_LIMIT = 24
 
-/** Validate the plugin row's untrusted config. */
 function resolveConfig(raw) {
   const input = raw !== null && typeof raw === 'object' ? raw : {}
   const key = typeof input.key === 'string' ? input.key.trim() : ''
   return { key }
 }
 
-/** Whether a session belongs to a delegated child rather than the human's conversation. */
 function muted(session) {
   const header = session.header ?? {}
   return header.origin === 'subagent' || header.parentSession !== undefined
 }
 
-/** Read the presentation intent and one-line ask of an `ask_user_question` call. */
 function questionInfo(argumentsJson) {
   let args = null
   try {
@@ -60,18 +40,15 @@ function questionInfo(argumentsJson) {
   return { kind, summary: oneLine(text, SUMMARY_LIMIT) }
 }
 
-/** Collapse text to a single bounded line. */
 function oneLine(text, limit) {
   const collapsed = String(text ?? '').replace(/\s+/gu, ' ').trim()
   return collapsed.length > limit ? `${collapsed.slice(0, limit).trimEnd()}…` : collapsed
 }
 
-/** SSE `data:` frame carrying one JSON payload. */
 function frame(payload) {
   return `data: ${JSON.stringify(payload)}\n\n`
 }
 
-/** Map an attention event kind to the island's awaiting kind. */
 function awaitingKindOf(kind) {
   if (kind === 'approval') return 'APPROVAL'
   if (kind === 'plan-review') return 'PLAN'
@@ -92,8 +69,7 @@ export function apply(ctx, config) {
 
   function titleOf(session) {
     const id = String(session.id)
-    // An empty title lets the client assign its own stable "会话 N" label instead
-    // of displaying a raw session id it cannot shorten meaningfully.
+
     return titles.get(id) || registry.get(id)?.title || ''
   }
 
@@ -119,7 +95,6 @@ export function apply(ctx, config) {
     return state
   }
 
-  /** Actually append an event to the replay buffer and push it to every client that may read it. */
   function emit(kind, session, extra = {}, options = {}) {
     const { throttle = false, v2 = false } = options
     const key = `${session.id}:${kind}`
@@ -152,7 +127,6 @@ export function apply(ctx, config) {
     ctx.logger?.info?.(`dsh-android-notifier: ${kind} ${event.sessionId}`)
   }
 
-  /** Drop the plugin-private marker before serializing. */
   function stripInternal(event) {
     const { v2, ...rest } = event
     return rest
@@ -175,8 +149,7 @@ export function apply(ctx, config) {
     const state = stateOf(session)
     const alreadyWaiting = state.phase === 'AWAITING'
     state.phase = 'AWAITING'
-    // A session with both an approval and a question stays one unit; the first
-    // ask owns the kind and the waiting clock.
+
     if (!alreadyWaiting || state.awaitingKind === null) {
       state.awaitingKind = kind
       state.awaitSinceMs = now
@@ -186,11 +159,10 @@ export function apply(ctx, config) {
     return state
   }
 
-  /** Drop the waiting phase of a session, back to the open turn when there is one. */
   function clearAwaiting(session) {
     const state = stateOf(session)
     if (state.phase !== 'AWAITING') return state
-    // Waiting only happens inside an open turn, so answering it returns to RUNNING.
+
     state.phase = 'RUNNING'
     state.awaitingKind = null
     state.summary = ''
@@ -222,7 +194,7 @@ export function apply(ctx, config) {
     state.updatedAt = now
     clearPendingOf(state.id)
     emit('turn-end', session, { reason, summary: failure }, { v2: true })
-    // `done` keeps its old meaning for clients that predate the island.
+
     if (reason === 'completed') emit('done', session, {}, { throttle: true })
   }
 
@@ -312,7 +284,6 @@ export function apply(ctx, config) {
     }
   })
 
-  /** Whether the session has a turn in flight right now, even if this process never saw it start. */
   function openTurn(session) {
     try {
       const boundary = ctx.agents.turnBoundaryOf(session)
@@ -340,7 +311,6 @@ export function apply(ctx, config) {
     }
   }
 
-  /** Registry view for `/state`: every known session plus any session whose turn is open. */
   function snapshot() {
     const now = Date.now()
     let listed = []
@@ -390,7 +360,6 @@ export function apply(ctx, config) {
     return false
   }
 
-  /** Parse `since`: a sequence number, `latest`, or absent (meaning latest). */
   function sinceOfUrl(req) {
     const url = new URL(String(req.url), 'http://localhost')
     const raw = url.searchParams.get('since')
@@ -399,7 +368,6 @@ export function apply(ctx, config) {
     return Number.isSafeInteger(value) && value >= 0 ? value : latest
   }
 
-  /** Whether the client speaks the island protocol and may receive its extra event kinds. */
   function wantsV2(req) {
     const url = new URL(String(req.url), 'http://localhost')
     return url.searchParams.get('v') === '2'

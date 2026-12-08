@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Device-side E2E helper for the DSH Android notifier.
-# Requires: ANDROID_HOME SDK with platform-tools/emulator; APK built.
 set -euo pipefail
 
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -24,7 +22,6 @@ install() {
   "$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 }
 
-# launch <full-startup-url> [session-id]
 launch() {
   "$ADB" shell am force-stop "$PKG"
   "$ADB" logcat -c

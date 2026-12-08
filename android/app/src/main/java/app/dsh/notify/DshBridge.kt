@@ -2,10 +2,8 @@ package app.dsh.notify
 
 import android.webkit.JavascriptInterface
 
-/** The only surface the page can reach: page-driven downloads. */
 class DshBridge(private val activity: MainActivity) {
 
-    /** Opens a destination for a page-driven download; the empty string means it was refused. */
     @JavascriptInterface
     fun downloadStart(name: String, mimeType: String): String = activity.beginDownload(name, mimeType)
 

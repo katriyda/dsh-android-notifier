@@ -15,7 +15,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 
-/** Builds the channels, the status island and the per-session notifications. */
 class Notifier(private val context: Context) {
 
     companion object {
@@ -57,8 +56,7 @@ class Notifier(private val context: Context) {
             val service = NotificationChannel(CH_SERVICE, context.getString(R.string.channel_service), NotificationManager.IMPORTANCE_LOW).apply {
                 description = context.getString(R.string.channel_service_desc)
             }
-            // The island lives on its own channel: a channel's importance can never be raised
-            // after creation, and promotion requires something above IMPORTANCE_MIN.
+
             val island = NotificationChannel(CH_ISLAND, context.getString(R.string.island_channel_name), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = context.getString(R.string.island_channel_desc)
                 setSound(null, null)
@@ -68,7 +66,6 @@ class Notifier(private val context: Context) {
             manager.createNotificationChannels(listOf(attention, complete, service, island))
         }
 
-        /** Whether this device would actually draw the notification as a live update. */
         fun canPromote(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < 36) return false
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -97,7 +94,6 @@ class Notifier(private val context: Context) {
             )
         }
 
-        /** Host shown in the offline body; the port is noise there. */
         fun hostOf(baseUrl: String?): String {
             if (baseUrl == null) return "DSH"
             return try {
@@ -114,8 +110,6 @@ class Notifier(private val context: Context) {
     private val postLock = Any()
     private var lastPostAt = 0L
     private var pendingPost: (() -> Unit)? = null
-
-    // ---------------------------------------------------------------- per-session notifications
 
     fun onNotify(event: PushEvent, allowInForeground: Boolean = false) {
         val attention = event.kind in setOf("question", "approval", "plan-review")
@@ -205,9 +199,6 @@ class Notifier(private val context: Context) {
         else -> context.getString(R.string.notify_question_hint)
     }
 
-    // ---------------------------------------------------------------- status island
-
-    /** Old, minimal foreground notice used when the island is switched off. */
     fun serviceFallbackNotification(): Notification = run {
         ensureChannels(context)
         Notification.Builder(context, CH_SERVICE)
@@ -219,7 +210,6 @@ class Notifier(private val context: Context) {
             .build()
     }
 
-    /** Reposts the minimal foreground notice when the island is off. */
     fun showServiceFallback() {
         try {
             manager.notify(SERVICE_ID, serviceFallbackNotification())
@@ -228,7 +218,6 @@ class Notifier(private val context: Context) {
         }
     }
 
-    /** The fixed-id (1001) ongoing notification that is the island; also the foreground-service notice. */
     fun islandNotification(model: IslandModel, connected: Boolean, host: String): Notification {
         ensureChannels(context)
         val chip = IslandText.chip(context, model)
@@ -264,7 +253,7 @@ class Notifier(private val context: Context) {
             @Suppress("DEPRECATION")
             builder.addAction(0, label, intent)
         }
-        if (model.overall == Overall.AWAITING && model.awaitingCount >= 2) {
+        if (!model.demo && model.overall == Overall.AWAITING && model.awaitingCount >= 2) {
             @Suppress("DEPRECATION")
             builder.addAction(0, context.getString(R.string.island_action_all), openAppIntent(context))
         }
@@ -281,7 +270,6 @@ class Notifier(private val context: Context) {
         return builder.build()
     }
 
-    /** Posts (or updates in place) the island; updates are coalesced to one per 600 ms. */
     fun showIsland(model: IslandModel, connected: Boolean, host: String) {
         synchronized(postLock) {
             val elapsed = SystemClock.elapsedRealtime() - lastPostAt
@@ -333,13 +321,17 @@ class Notifier(private val context: Context) {
         return builder.build()
     }
 
-    private fun contentIntent(model: IslandModel): PendingIntent = when (model.overall) {
+    private fun contentIntent(model: IslandModel): PendingIntent = if (model.demo) {
+        openAppIntent(context)
+    } else when (model.overall) {
         Overall.OFFLINE -> openAppIntent(context, panel = "gear")
         Overall.IDLE -> openAppIntent(context)
         else -> model.primary?.let { openAppIntent(context, it.sessionId) } ?: openAppIntent(context)
     }
 
-    private fun primaryAction(model: IslandModel): Pair<String, PendingIntent>? = when (model.overall) {
+    private fun primaryAction(model: IslandModel): Pair<String, PendingIntent>? = if (model.demo) {
+        null
+    } else when (model.overall) {
         Overall.OFFLINE -> context.getString(R.string.island_action_reconnect) to reconnectIntent()
         Overall.IDLE -> context.getString(R.string.island_action_open) to openAppIntent(context)
         Overall.AWAITING -> {
@@ -384,7 +376,6 @@ class Notifier(private val context: Context) {
             .setWhen(System.currentTimeMillis())
 }
 
-/** Mirrors the Activity lifecycle for foreground suppression. */
 object AppVisibility {
     @Volatile
     private var count = 0
@@ -400,7 +391,6 @@ object AppVisibility {
     }
 }
 
-/** Reports a swiped-away island so the service can put it back. */
 class IslandSwipeReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.i(Notifier.TAG, "ISLAND swiped")
@@ -408,7 +398,6 @@ class IslandSwipeReceiver : android.content.BroadcastReceiver() {
     }
 }
 
-/** Asks for the notification permission once; the system stops showing the prompt anyway. */
 internal fun Activity.ensureNotificationPermission() {
     if (android.os.Build.VERSION.SDK_INT < 33) return
     val settings = Settings(this)
