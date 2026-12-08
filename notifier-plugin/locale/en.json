@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Android notifier bridge",
-    "description": "Reports task completion and pending questions, approvals, or plan reviews to the DSH Android app so it can show native system notifications. In an ordinary browser it stays silent and makes no requests.",
+    "title": "Push endpoint",
+    "description": "Detects completed turns, pending questions, approvals, and plan reviews inside the DSH server and streams them to the companion DSH Android app over the /_dsh-notify SSE and poll endpoints, which posts native notifications.",
     "detail": "docs/DETAIL.md"
   }
 }
