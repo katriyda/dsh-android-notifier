@@ -21,7 +21,7 @@
     <string name="setup_title">连接 DSH</string>
     <string name="setup_body">粘贴 DSH 启动时打印的完整链接。App 会先打开一次完成登录，之后只用站点地址重连。</string>
     <string name="url_hint">http://192.168.1.10:3080/?token=…</string>
-    <string name="setup_hint">也可以先跳过，稍后在设置里填写。插件未安装时不会触发通知。</string>
+    <string name="setup_hint">也可以先跳过，稍后在设置里填写。连接后推送和通知才会开始。</string>
     <string name="bad_url">这看起来不是完整的 DSH 链接，请粘贴带 http:// 和端口的那一条。</string>
     <string name="connect">连接</string>
 
@@ -48,12 +48,13 @@
     <string name="download_saved">已保存 %s 到系统「下载」</string>
     <string name="download_saved_app">已保存 %s 到 App 下载目录</string>
     <string name="download_failed">下载失败，请重试</string>
-    <string name="panel_note">顶部状态点：绿 = 页面在线且插件已响应；黄 = 页面在线但插件未响应（通知不会触发）；红 = 未连接或加载失败。</string>
+    <string name="panel_note">状态：绿 = 页面在线且推送已连接；黄 = 页面在线但推送未连接（通知可能延迟）；红 = 未连接或加载失败。推送由 DSH 服务端的通知插件提供，网页本身不发通知。</string>
+    <string name="skip">跳过</string>
     <string name="exit">收起面板</string>
     <string name="quit">退出应用</string>
 
-    <string name="status_ready">已连接，插件就绪，通知已生效</string>
-    <string name="status_no_plugin">页面已连接，但插件未响应</string>
+    <string name="status_ready">推送已连接，后台提醒已生效</string>
+    <string name="status_no_push">页面已连接，但推送未连接</string>
     <string name="status_offline">未连接</string>
     <string name="status_error">加载失败</string>
 

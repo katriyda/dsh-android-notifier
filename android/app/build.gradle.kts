@@ -4,6 +4,8 @@ plugins {
     id("com.android.application")
 }
 
+apply(plugin = "org.jetbrains.kotlin.plugin.compose")
+
 // Release signing comes from the environment so that no key material lives in the repository.
 // CI provides DSH_KEYSTORE_BASE64; locally DSH_KEYSTORE_FILE may point at the keystore instead.
 val keystoreBase64: String? = System.getenv("DSH_KEYSTORE_BASE64")?.trim()?.takeIf { it.isNotEmpty() }
@@ -36,13 +38,14 @@ if (!signingReady && System.getenv("DSH_REQUIRE_SIGNING") == "true") {
 android {
     namespace = "app.dsh.notify"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "app.dsh.notify"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.2.0"
+        versionCode = 6
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -70,4 +73,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-sse:5.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

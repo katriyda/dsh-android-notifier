@@ -28,12 +28,10 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses > /dev/null
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+          sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Check plugin scripts
-        run: |
-          node --check notifier-plugin/client.js
-          node --check notifier-plugin/index.js
+        run: node --check notifier-plugin/index.js
 
       - name: Configure release signing
         env:

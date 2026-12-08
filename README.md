@@ -4,8 +4,8 @@
 
 两部分组成：
 
-- `notifier-plugin/` —— DSH 客户端插件。读取会话状态，通过 `window.DshNotify` 上报；没有 App 桥接时完全静默，普通浏览器里零副作用。
-- `android/` —— Kotlin 写的极简 WebView 壳。显示 DSH 页面，把上报转成系统通知。
+- `notifier-plugin/` —— DSH 服务端插件。在 DSH 进程里监听会话事件，通过 `/_dsh-notify/stream`（SSE）和 `/_dsh-notify/poll` 两个只读端点把事件推给 App，并缓存最近 1000 条供断线补发。
+- `android/` —— Kotlin + Jetpack Compose 写的极简 WebView 壳。显示 DSH 页面，原生长连接接收推送并转成系统通知。
 
 | 通知栏 | 会话 |
 |---|---|
@@ -17,6 +17,8 @@
 
 在 DSH 的 **Plugins → Add plugin** 里选择本仓库的 `notifier-plugin/` 目录，装好后刷新页面。
 
+可选：在插件行的 config 里设置 `key`，两个端点就会要求 `?key=<值>`；不设置则只适合可信局域网。
+
 ### 2. App
 
 到 [Releases](../../releases) 下载 `dsh-notifier-*.apk` 侧载安装，或自行构建（见下）。
@@ -27,19 +29,32 @@ Android 17（API 37）起系统默认禁止应用访问局域网，App 会在连
 
 ## 使用
 
-- 右上角齿轮：重新连接、发送测试通知、锁屏保持连接、跳转电池优化与系统通知设置。
-- 齿轮可拖动，默认落在页面标题栏下方，避免盖住 DSH 自己的右上角按钮；位置会被记住。
-- 状态在齿轮面板顶部显示：绿点 = 页面在线且插件就绪；黄点 = 在线但插件未响应（通知不会触发）；红点 = 未连接或加载失败。
-- App 在前台时不发系统通知（页内状态点已可见），后台或锁屏才提醒。
-- 点通知会回到对应会话；子智能体、空白会话不通知，同会话 3 秒内最多一条。
+- 右上角齿轮：重新连接、发送测试通知、锁屏保持连接、跳转电池优化与系统通知设置。齿轮可拖动，位置会被记住。
+- 齿轮面板顶部显示状态：绿点 = 页面在线且推送已连接；黄点 = 页面在线但推送未连接（通知可能延迟）；红点 = 未连接或加载失败。
+- App 在前台时不发系统通知（页内状态已可见），后台或锁屏才提醒。
+- 点通知会回到对应会话；子智能体、空白会话不通知，同会话同类型事件 3 秒内最多一条。
 - 夜间模式跟随系统：壳的界面与 DSH 页面都会随系统深浅色切换，无需重启 App。
 - 文件上传走系统文件选择器，支持一次选多个。
 - 文件下载：文件菜单里的「下载」会把文件写进系统「下载」目录，完成后弹出保存提示；页面里的普通下载链接交给系统下载管理器，同样落在「下载」目录。Android 9 及以下没有系统下载集合，文件存到 App 自己的 `Download` 目录。
 - 设置面板里可以「检查更新」：对比 GitHub Releases 的最新版本，有新版本时给出下载入口。
 
+## 推送怎么工作
+
+```
+DSH 服务进程
+ └─ notifier-plugin：监听 session/event → 内存环形缓冲 → /_dsh-notify/stream | /poll
+Android App
+ ├─ 前台服务：原生 SSE 长连接，断线按 since 重连（补发缓存事件）
+ └─ JobScheduler 每 15 分钟补拉一次：进程被杀后也能补上漏掉的通知
+```
+
+- 通知不再依赖 WebView 里的页面逻辑，网页只负责显示。
+- App 结束或手机离线期间的事件留在服务端缓冲里，重连带上 `since=<序号>` 就能补回；服务端重启后序号归零，App 会自动重置游标。
+- App 现有的「插件就绪」握手已移除，状态改看推送连接。
+
 ## 构建
 
-需要 JDK 21、Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`）。
+需要 JDK 21、Android SDK（`platforms;android-37.1`、`build-tools;36.0.0`）、Kotlin 2.5.0。
 
 ```sh
 cd android
@@ -47,6 +62,8 @@ cd android
 ```
 
 本地已带 `mise.toml`（JDK 21 + Gradle 9.8.1），`mise exec -- ./gradlew :app:assembleDebug` 也可以。
+
+依赖版本：AGP 9.4.1、Compose BOM 2026.12.00、activity-compose 1.13.0、OkHttp 5.5.1、kotlinx-coroutines 1.11.0。界面全部用 Compose，没有布局 XML（`strings.xml`、矢量图标、manifest 仍是 Android 资源）。
 
 ## 签名
 
@@ -81,11 +98,12 @@ CI 从仓库 Secrets 读同名变量（`DSH_REQUIRE_SIGNING=true` 时缺密钥�
 
 ## 限制
 
-- WebView 在后台被系统限流时，通知可能延迟。
-- 插件依赖 DSH 内部的 `uiSession.sessionStatus` 服务；DSH 大版本升级后可能失效，失效时静默降级。
+- 没有系统级推送（FCM / 厂商推送）：DSH 服务端无法把睡着的 App 叫醒。App 存活时靠前台服务的长连接实时到；进程被杀后靠 15 分钟级的定时补拉，可能延迟。深度 Doze 下同样可能延迟。
+- 推送只在局域网可达：手机不在同一网络时既访问不了 DSH 页面，也收不到推送。
+- 插件依赖 DSH 内部的 `session/event` 与 `webServer` 服务；DSH 大版本升级后可能失效，失效时插件不激活、App 状态变黄。
+- 服务端缓冲只在内存里：DSH 进程重启后，重启前未取走的事件会丢（App 游标会随服务端序号重置，不会卡死）。
 - 「检查更新」走 GitHub Releases API 的匿名请求，受其频率限制；无网络或限流时只提示检查失败。
 - 菜单「下载」的文件要先在页面里变成 blob，再按 1 MB 分块经 JS 桥交给原生写出；文件本身仍会占页面内存，几百 MB 的大文件可能失败。
-- 不做服务器推送；App 被系统杀死后不再通知。
 
 ## 许可
 

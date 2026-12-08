@@ -8,13 +8,18 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 
-/** Keeps the process (and its WebView) alive while the app is in the background. */
+/** Keeps the push connection alive while the app is in the background. */
 class NotifyService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var push: DshPushClient? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Notifier.ensureChannels(this)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Notifier.ensureChannels(this)
         val notification: Notification = Notification.Builder(this, Notifier.CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_dsh)
             .setContentTitle(getString(R.string.service_title))
@@ -28,7 +33,14 @@ class NotifyService : Service() {
             startForeground(Notifier.SERVICE_ID, notification)
         }
         applyWakeLock()
+        connectPush()
         return START_STICKY
+    }
+
+    private fun connectPush() {
+        val base = Settings(this).baseUrl ?: return
+        if (push != null) return
+        push = DshPushClient(this, base, Settings(this).pushKey).also { it.start() }
     }
 
     private fun applyWakeLock() {
@@ -46,6 +58,8 @@ class NotifyService : Service() {
     }
 
     override fun onDestroy() {
+        push?.stop()
+        push = null
         wakeLock?.takeIf { it.isHeld }?.release()
         wakeLock = null
         super.onDestroy()
