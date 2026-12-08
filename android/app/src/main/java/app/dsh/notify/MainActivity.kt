@@ -24,9 +24,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.ValueCallback
+import android.widget.FrameLayout
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -62,6 +64,9 @@ class MainActivity : ComponentActivity() {
         get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The platform theme decides the system bar scrim colour, which apps can no longer set
+        // directly once they target SDK 35+.
+        if (nightMode()) setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
@@ -71,11 +76,10 @@ class MainActivity : ComponentActivity() {
 
         web = WebView(this)
         setupWebView()
-        setContent {
-            DshTheme {
+        buildUi(
+            overlay = {
                 DshApp(
                     state = ui,
-                    webView = web,
                     onConnect = { value -> connect(value) },
                     onClosePanel = { ui = ui.copy(panel = Panel.None) },
                     onReconnect = { settings.baseUrl?.let { connect(it) } },
@@ -105,8 +109,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenGear = { ui = ui.copy(panel = Panel.Gear) },
                 )
-            }
-        }
+            },
+        )
 
         configureWindow()
         scope.launch {
@@ -143,6 +147,14 @@ class MainActivity : ComponentActivity() {
             return uris.takeIf { it.isNotEmpty() }?.toTypedArray()
         }
         return data.data?.let { arrayOf(it) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // uiMode is handled in place so the WebView keeps its page; the system bar chrome has to
+        // be recoloured by hand.
+        if (nightMode()) setTheme(android.R.style.Theme_Material_NoActionBar) else setTheme(android.R.style.Theme_Material_Light_NoActionBar)
+        configureWindow()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -201,6 +213,30 @@ class MainActivity : ComponentActivity() {
             return
         }
         moveTaskToBack(true)
+    }
+
+    // The WebView is hosted by a plain FrameLayout rather than a Compose AndroidView: when a
+    // WebView is measured by Compose its CSS viewport collapses to zero, so pages that size
+    // themselves with percentages or viewport units paint blank. Compose only draws the
+    // overlay on top of it.
+    private fun buildUi(overlay: @Composable () -> Unit) {
+        val root = FrameLayout(this)
+        root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val overlayView = ComposeView(this).apply {
+            setContent { DshTheme { overlay() } }
+        }
+        root.addView(overlayView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                view.setPadding(0, bars.top, 0, bars.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
+        setContentView(root)
     }
 
     // ---------------------------------------------------------------- debug + downloads
@@ -606,10 +642,14 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- window
 
+    private fun nightMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     private fun configureWindow() {
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val night = nightMode()
         val background = if (night) 0xFF10141A.toInt() else 0xFFF6F7FA.toInt()
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background))
         @Suppress("DEPRECATION")
         window.statusBarColor = background
         @Suppress("DEPRECATION")

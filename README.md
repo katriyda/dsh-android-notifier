@@ -63,7 +63,9 @@ cd android
 
 本地已带 `mise.toml`（JDK 21 + Gradle 9.8.1），`mise exec -- ./gradlew :app:assembleDebug` 也可以。
 
-依赖版本：AGP 9.4.1、Compose BOM 2026.12.00、activity-compose 1.13.0、OkHttp 5.5.1、kotlinx-coroutines 1.11.0。界面全部用 Compose，没有布局 XML（`strings.xml`、矢量图标、manifest 仍是 Android 资源）。
+依赖版本：AGP 9.4.1、Compose BOM 2026.12.00、activity-compose 1.13.0、OkHttp 5.5.1、kotlinx-coroutines 1.11.0。没有布局 XML（`strings.xml`、矢量图标、manifest 仍是 Android 资源）。
+
+页面用原生 `FrameLayout` 托管 `WebView`，Compose 只负责画在它上面的齿轮、进度条和设置面板：把 `WebView` 放进 Compose 的 `AndroidView` 时，它的 CSS 视口会退化成 0，页面里 `100%`／`vh` 撑满高度的布局会整片空白。release 构建开了 R8 与资源压缩（APK 约 1.4 MB）。
 
 ## 签名
 

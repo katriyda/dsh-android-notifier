@@ -1,8 +1,8 @@
 package app.dsh.notify
 
-import android.webkit.WebView
-import androidx.compose.foundation.Image
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,10 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.isSystemInDarkTheme
 import kotlin.math.roundToInt
 
@@ -129,7 +125,6 @@ private fun toneColor(tone: StatusTone, dark: Boolean): Color = when (tone) {
 @Composable
 fun DshApp(
     state: UiState,
-    webView: WebView,
     onConnect: (String) -> Unit,
     onClosePanel: () -> Unit,
     onReconnect: () -> Unit,
@@ -147,17 +142,8 @@ fun DshApp(
     onOpenGear: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+    Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
             val density = LocalDensity.current
             val gearPx = with(density) { 40.dp.toPx() }
             var topPx by remember(state.gearTopDp) {
@@ -176,7 +162,12 @@ fun DshApp(
                     }
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (dark) Color(0xE61C2330) else Color(0xE6FFFFFF))
+                    .background(if (dark) Color(0xE61C2330) else Color(0xF2FFFFFF))
+                    .border(
+                        width = 1.dp,
+                        color = if (dark) Color(0x33FFFFFF) else Color(0x22000000),
+                        shape = CircleShape,
+                    )
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -211,9 +202,10 @@ fun DshApp(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
+                Icon(
                     painter = painterResource(R.drawable.ic_gear),
                     contentDescription = stringResource(R.string.open_settings),
+                    tint = if (dark) Color(0xFFE7ECF4) else Color(0xFF12161F),
                     modifier = Modifier.size(20.dp),
                 )
             }
