@@ -28,7 +28,7 @@ object IslandText {
                 context.getString(R.string.island_chip_done)
             }
             Overall.ERROR -> context.getString(R.string.island_chip_error)
-            Overall.IDLE -> context.getString(R.string.island_chip_idle)
+            Overall.IDLE -> null
         }
         return text?.let { limit(it, CHIP_LIMIT) }
     }
@@ -64,7 +64,7 @@ object IslandText {
                 R.string.island_title_error_one,
                 model.primary?.label ?: context.getString(R.string.session_fallback),
             )
-            Overall.IDLE -> context.getString(R.string.island_title_idle)
+            Overall.IDLE -> context.getString(R.string.service_title)
         }
         return limit(text, TITLE_LIMIT)
     }
@@ -109,11 +109,7 @@ object IslandText {
             }
             Overall.DONE -> context.getString(R.string.island_body_done_n, model.doneCount)
             Overall.ERROR -> model.errorSummary ?: context.getString(R.string.island_title_error_one, model.primary?.label ?: "")
-            Overall.IDLE -> if (model.idleCount > 0) {
-                context.getString(R.string.island_body_idle, model.idleCount)
-            } else {
-                ""
-            }
+            Overall.IDLE -> context.getString(R.string.service_text)
         }
         val tail = if (model.overall == Overall.AWAITING && model.runningCount > 0) {
             " · " + context.getString(R.string.island_body_more_running, model.runningCount)
@@ -153,7 +149,7 @@ object IslandText {
         Overall.RUNNING -> context.getString(R.string.island_public_running)
         Overall.DONE -> context.getString(R.string.island_public_done)
         Overall.ERROR -> context.getString(R.string.island_public_done)
-        Overall.IDLE -> context.getString(R.string.island_public_idle)
+        Overall.IDLE -> context.getString(R.string.service_title)
     }
 
     fun publicBody(context: Context, model: IslandModel): String = if (model.demo) {
@@ -163,7 +159,7 @@ object IslandText {
         Overall.RUNNING -> context.getString(R.string.island_title_running_many, model.runningCount)
         Overall.DONE, Overall.ERROR -> context.getString(R.string.island_body_done_n, model.doneCount)
         Overall.OFFLINE -> context.getString(R.string.island_public_retry)
-        Overall.IDLE -> context.getString(R.string.island_title_idle)
+        Overall.IDLE -> context.getString(R.string.service_text)
     }
 
     fun kindWord(context: Context, kind: RowKind): String = when (kind) {

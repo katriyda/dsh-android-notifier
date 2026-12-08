@@ -27,7 +27,6 @@ data class IslandModel(
     val awaitingCount: Int,
     val runningCount: Int,
     val doneCount: Int,
-    val idleCount: Int,
     val activeCount: Int,
     val primary: SessionRef?,
     val earliestWaiting: WaitingRef?,
@@ -231,8 +230,6 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
             val awaiting = sessions.values.filter { it.phase == Phase.AWAITING }
             val running = sessions.values.filter { it.phase == Phase.RUNNING }
             val done = sessions.values.filter { it.phase == Phase.DONE || it.phase == Phase.ERROR }
-            val idle = sessions.values.count { it.phase == Phase.IDLE }
-
             val earliestWaiting = awaiting.minByOrNull { it.awaitSinceMs }
             val slowestRunning = running.minByOrNull { it.runSinceMs }
 
@@ -256,7 +253,6 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
                 awaitingCount = awaiting.size,
                 runningCount = running.size,
                 doneCount = done.size,
-                idleCount = idle,
                 activeCount = awaiting.size + running.size + done.size,
                 primary = primary?.let {
                     SessionRef(

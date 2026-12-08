@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">DSH 通知</string>
 
-    <string name="service_title">DSH 正在后台连接</string>
-    <string name="service_text">任务完成和提问会以通知提醒</string>
+    <string name="service_title">DSH 在后台运行</string>
+    <string name="service_text">有任务时会提醒你</string>
 
     <string name="notify_question_title">需要你的回答 · %s</string>
     <string name="notify_approval_title">等待你审批 · %s</string>
@@ -68,7 +68,6 @@
     <string name="island_title_preview">实时状态预览</string>
     <string name="island_body_preview">3 条示例，12 秒后自动收起</string>
     <string name="island_public_preview">DSH · 预览</string>
-    <string name="island_chip_idle">待命</string>
     <string name="island_chip_offline">已断开</string>
     <string name="island_chip_awaiting_one">待回复</string>
     <string name="island_chip_awaiting_n">%d 项待办</string>
@@ -86,12 +85,10 @@
     <string name="island_title_done_n">全部完成</string>
     <string name="island_title_error_one">出错 · %s</string>
     <string name="island_title_offline">与 DSH 断开</string>
-    <string name="island_title_idle">DSH 待命</string>
     <string name="island_body_waiting">%s · 已等 %s</string>
     <string name="island_body_more_running">另 %d 个在跑</string>
     <string name="island_body_running_slowest">最久的「%s」跑了 %s</string>
     <string name="island_body_running_default">正在生成回复</string>
-    <string name="island_body_idle">%d 个会话空闲</string>
     <string name="island_body_offline">连不上 %s，正在重试</string>
     <string name="island_body_done_n">%d 个会话已结束</string>
     <string name="island_l3_waiting_approval">等你审批</string>
@@ -106,12 +103,10 @@
     <string name="island_action_approve">去审批</string>
     <string name="island_action_view">查看</string>
     <string name="island_action_reconnect">重新连接</string>
-    <string name="island_action_open">打开 DSH</string>
     <string name="island_action_all">全部</string>
     <string name="island_public_awaiting">DSH · 待处理</string>
     <string name="island_public_running">DSH · 运行中</string>
     <string name="island_public_done">DSH · 完成</string>
-    <string name="island_public_idle">DSH · 待命</string>
     <string name="island_public_offline">DSH · 已断开</string>
     <string name="island_public_retry">正在重试</string>
     <string name="island_settings_hint">这台手机上，状态岛会显示为：%s</string>

@@ -258,7 +258,7 @@ class Notifier(private val context: Context) {
             builder.addAction(0, context.getString(R.string.island_action_all), openAppIntent(context))
         }
 
-        if (Build.VERSION.SDK_INT >= 36 && canPromote(context)) {
+        if (Build.VERSION.SDK_INT >= 36 && canPromote(context) && model.overall != Overall.IDLE) {
             builder.addExtras(Bundle().apply { putBoolean(PROMOTED_EXTRA, true) })
         }
         if (Build.VERSION.SDK_INT >= 36) {
@@ -333,7 +333,7 @@ class Notifier(private val context: Context) {
         null
     } else when (model.overall) {
         Overall.OFFLINE -> context.getString(R.string.island_action_reconnect) to reconnectIntent()
-        Overall.IDLE -> context.getString(R.string.island_action_open) to openAppIntent(context)
+        Overall.IDLE -> null
         Overall.AWAITING -> {
             val label = when (model.primary?.kind) {
                 RowKind.APPROVAL -> context.getString(R.string.island_action_approve)
@@ -366,7 +366,7 @@ class Notifier(private val context: Context) {
         Overall.DONE -> R.drawable.ic_island_done
         Overall.ERROR -> R.drawable.ic_island_error
         Overall.OFFLINE -> R.drawable.ic_island_offline
-        Overall.IDLE -> R.drawable.ic_island_idle
+        Overall.IDLE -> R.drawable.ic_stat_dsh
     }
 
     private fun base(channel: String): Notification.Builder =
