@@ -1,18 +1,9 @@
 package app.dsh.notify
 
-import android.util.Log
 import android.webkit.JavascriptInterface
-import org.json.JSONObject
 
-/** The only surface the page can reach: page-driven downloads and a liveness hello. */
+/** The only surface the page can reach: page-driven downloads. */
 class DshBridge(private val activity: MainActivity) {
-
-    @JavascriptInterface
-    fun hello(payload: String) {
-        val version = runCatching { JSONObject(payload).optInt("v", 0) }.getOrDefault(0)
-        Log.i(Notifier.TAG, "HELLO v$version")
-        activity.runOnUiThread { activity.onPluginReady() }
-    }
 
     /** Opens a destination for a page-driven download; the empty string means it was refused. */
     @JavascriptInterface
@@ -34,8 +25,4 @@ class DshBridge(private val activity: MainActivity) {
         activity.failDownload(name)
     }
 
-    @JavascriptInterface
-    fun downloadUrl(url: String, contentDisposition: String, mimeType: String) {
-        activity.downloadFromUrl(url, contentDisposition, mimeType)
-    }
 }

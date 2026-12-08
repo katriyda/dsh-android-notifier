@@ -68,6 +68,11 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+            // Sideloaded release builds only ship the 64-bit image; debug keeps every ABI so the
+            // x86_64 emulator still runs.
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
@@ -79,6 +84,22 @@ android {
     buildFeatures {
         compose = true
     }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                // Kotlin metadata for reflection; this app never reflects on Kotlin types.
+                "/kotlin/**",
+                "DebugProbesKt.bin",
+                "META-INF/version-control-info.textproto",
+                "META-INF/*.version",
+            )
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+    }
 }
 
 dependencies {
@@ -87,7 +108,5 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("com.squareup.okhttp3:okhttp-sse:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

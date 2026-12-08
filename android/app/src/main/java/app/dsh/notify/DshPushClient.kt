@@ -3,16 +3,10 @@ package app.dsh.notify
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.sse.EventSource
-import okhttp3.sse.EventSourceListener
-import okhttp3.sse.EventSources
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 
 /** One notification event published by the DSH plugin. */
 data class PushEvent(
@@ -22,88 +16,121 @@ data class PushEvent(
     val title: String,
 )
 
-/** In-process connection state shared by the service, the screen and the catch-up job. */
+/** In-process connection state shared by the service and the screen. */
 object PushRuntime {
     val connected = MutableStateFlow(false)
-    val lastEventAt = MutableStateFlow(0L)
 
     fun markConnected(value: Boolean) {
         connected.value = value
     }
 }
 
-/** Reads the DSH plugin's push endpoint and posts the events as Android notifications. */
+/**
+ * Reads the DSH plugin's push endpoint and posts the events as Android notifications.
+ *
+ * The stream is a plain `text/event-stream` over a long-lived HTTP GET, so it is read with
+ * [HttpURLConnection] on a dedicated thread: no HTTP client dependency is needed for one
+ * endpoint, and the socket can be torn down by cancelling the connection.
+ */
 class DshPushClient(
     private val context: Context,
     private val baseUrl: String,
-    private val key: String,
 ) {
     private val settings = Settings(context)
     private val notifier = Notifier(context)
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
-    private var source: EventSource? = null
-    private var retryAt = 0L
-    private var attempts = 0
+
+    @Volatile
+    private var running = false
+
+    @Volatile
+    private var connection: HttpURLConnection? = null
+
+    private var thread: Thread? = null
 
     fun start() {
-        attempts = 0
-        connect()
+        if (running) return
+        running = true
+        thread = Thread({ loop() }, "dsh-push").apply { isDaemon = true }.also { it.start() }
     }
 
     fun stop() {
-        source?.cancel()
-        source = null
+        running = false
+        closeConnection()
+        thread?.interrupt()
+        thread = null
         PushRuntime.markConnected(false)
     }
 
-    private fun connect() {
-        val since = settings.cursor
-        val url = endpoint("stream").newBuilder()
-            .addQueryParameter("since", if (since < 0) "latest" else since.toString())
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "text/event-stream")
-            .build()
-        Log.i(Notifier.TAG, "PUSH connect since=${if (since < 0) "latest" else since}")
-        source = EventSources.createFactory(http).newEventSource(request, object : EventSourceListener() {
-            override fun onOpen(eventSource: EventSource, response: Response) {
-                attempts = 0
-                PushRuntime.markConnected(true)
-                Log.i(Notifier.TAG, "PUSH open")
-            }
-
-            override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                handle(data)
-            }
-
-            override fun onClosed(eventSource: EventSource) {
-                PushRuntime.markConnected(false)
-                Log.i(Notifier.TAG, "PUSH closed")
-            }
-
-            override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                PushRuntime.markConnected(false)
-                Log.w(Notifier.TAG, "PUSH failed: ${t?.message ?: response?.code}")
-                retry()
-            }
-        })
+    private fun closeConnection() {
+        val current = connection
+        connection = null
+        try {
+            current?.disconnect()
+        } catch (error: Exception) {
+            Log.w(Notifier.TAG, "PUSH disconnect failed", error)
+        }
     }
 
-    private fun retry() {
-        val delay = minOf(5_000L * (attempts + 1), 60_000L)
-        attempts += 1
-        retryAt = System.currentTimeMillis() + delay
-        Thread {
-            Thread.sleep(delay)
-            if (retryAt <= System.currentTimeMillis() + 1000) {
-                source?.cancel()
-                connect()
+    private fun loop() {
+        var attempt = 0
+        while (running) {
+            val opened = try {
+                stream()
+            } catch (error: Exception) {
+                if (running) Log.w(Notifier.TAG, "PUSH stream failed: ${error.message}")
+                false
             }
-        }.apply { isDaemon = true }.start()
+            if (!running) return
+            PushRuntime.markConnected(false)
+            // A stream that had opened and then ended is a server-side close; reconnect quickly.
+            attempt = if (opened) 0 else minOf(attempt + 1, MAX_ATTEMPT)
+            val delay = if (attempt == 0) RECONNECT_MS else minOf(BACKOFF_MS * attempt, MAX_BACKOFF_MS)
+            try {
+                Thread.sleep(delay)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    /** Streams events until the server closes or the client stops; true means the stream opened. */
+    private fun stream(): Boolean {
+        val since = settings.cursor
+        Log.i(Notifier.TAG, "PUSH connect since=${if (since < 0) "latest" else since}")
+        val http = (URL(endpoint("stream", if (since < 0) "latest" else since.toString())).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = 0
+            setRequestProperty("Accept", "text/event-stream")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        connection = http
+        try {
+            if (http.responseCode != HttpURLConnection.HTTP_OK) throw IOException("HTTP ${http.responseCode}")
+            PushRuntime.markConnected(true)
+            Log.i(Notifier.TAG, "PUSH open")
+            val reader = http.inputStream.bufferedReader()
+            val data = StringBuilder()
+            while (running) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) {
+                    if (data.isNotEmpty()) {
+                        handle(data.toString())
+                        data.clear()
+                    }
+                } else if (line.startsWith("data:")) {
+                    if (data.isNotEmpty()) data.append('\n')
+                    data.append(line.removePrefix("data:").trimStart())
+                }
+            }
+            Log.i(Notifier.TAG, "PUSH closed")
+            return true
+        } finally {
+            if (connection === http) connection = null
+            try {
+                http.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun handle(data: String) {
@@ -116,38 +143,37 @@ class DshPushClient(
         val seq = json.optLong("seq", -1L)
         val sessionId = json.optString("sessionId")
         if (seq <= settings.cursor || sessionId.isBlank()) return
-        settings.cursor = seq
         val event = PushEvent(seq, json.optString("kind"), sessionId, json.optString("title"))
-        PushRuntime.lastEventAt.value = System.currentTimeMillis()
         notifier.onNotify(event.kind, event.sessionId, event.title)
+        // Advance only after the notification is posted so a crash cannot silently drop it.
+        settings.cursor = seq
     }
 
-    private fun endpoint(path: String): HttpUrl {
-        val root = baseUrl.trimEnd('/')
-        val builder = "$root/_dsh-notify/$path".toHttpUrl().newBuilder()
-        if (key.isNotBlank()) builder.addQueryParameter("key", key)
-        return builder.build()
-    }
+    private fun endpoint(path: String, since: String): String =
+        baseUrl.trimEnd('/') + "/_dsh-notify/" + path + "?since=" + since
 
     companion object {
+        private const val CONNECT_TIMEOUT_MS = 8_000
+        private const val READ_TIMEOUT_MS = 10_000
+        private const val RECONNECT_MS = 1_000L
+        private const val BACKOFF_MS = 5_000L
+        private const val MAX_BACKOFF_MS = 60_000L
+        private const val MAX_ATTEMPT = 12
+
         /** Fetch the backlog once; used by the periodic catch-up job. */
-        fun poll(context: Context, baseUrl: String, key: String): Int {
+        fun poll(context: Context, baseUrl: String): Int {
             val settings = Settings(context)
             val notifier = Notifier(context)
             val since = settings.cursor
             val root = baseUrl.trimEnd('/')
-            val url = "$root/_dsh-notify/poll".toHttpUrl().newBuilder()
-                .addQueryParameter("since", if (since < 0) "latest" else since.toString())
-                .apply { if (key.isNotBlank()) addQueryParameter("key", key) }
-                .build()
-            val request = Request.Builder().url(url).build()
-            val client = OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return 0
-                val body = JSONObject(response.body?.string().orEmpty())
+            val url = "$root/_dsh-notify/poll?since=" + if (since < 0) "latest" else since.toString()
+            val http = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+            }
+            try {
+                if (http.responseCode != HttpURLConnection.HTTP_OK) return 0
+                val body = JSONObject(http.inputStream.bufferedReader().use { it.readText() })
                 val latest = body.optLong("latest", 0L)
                 if (since < 0 || since > latest) {
                     settings.cursor = latest
@@ -159,14 +185,15 @@ class DshPushClient(
                     val event = events.optJSONObject(index) ?: continue
                     val seq = event.optLong("seq", -1L)
                     if (seq <= settings.cursor) continue
-                    settings.cursor = seq
-                    val kind = event.optString("kind")
                     val sessionId = event.optString("sessionId")
                     if (sessionId.isBlank()) continue
-                    notifier.onNotify(kind, sessionId, event.optString("title"))
+                    notifier.onNotify(event.optString("kind"), sessionId, event.optString("title"))
+                    settings.cursor = seq
                     delivered += 1
                 }
                 return delivered
+            } finally {
+                http.disconnect()
             }
         }
     }

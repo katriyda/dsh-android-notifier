@@ -10,6 +10,10 @@
     <string name="notify_plan_title">计划待确认 · %s</string>
     <string name="notify_done_title">任务完成 · %s</string>
     <string name="notify_done_text">点按查看结果</string>
+    <string name="notify_question_hint">点按查看并回答</string>
+    <string name="notify_approval_hint">点按查看并审批</string>
+    <string name="notify_plan_hint">点按查看并确认计划</string>
+    <string name="session_fallback">会话</string>
 
     <string name="channel_attention">需要处理</string>
     <string name="channel_attention_desc">DSH 在等待你的回答、审批或计划确认</string>
@@ -27,14 +31,12 @@
 
     <string name="open_settings">设置</string>
     <string name="panel_title">连接设置</string>
-    <string name="panel_url_label">站点地址</string>
     <string name="reconnect">重新连接</string>
     <string name="test_notification">发送测试通知</string>
     <string name="keep_awake">锁屏保持连接（更耗电）</string>
     <string name="battery_settings">忽略电池优化设置</string>
     <string name="notification_settings">系统通知设置</string>
     <string name="notice_denied">通知未授权：请在系统设置里允许通知，否则收不到提醒。</string>
-    <string name="notice_local_network">本地网络未授权：Android 17 起访问局域网要单独授权，否则页面加载失败。</string>
     <string name="grant_local_network">去系统设置授权</string>
     <string name="version_label">当前版本 %s</string>
     <string name="check_updates">检查更新</string>

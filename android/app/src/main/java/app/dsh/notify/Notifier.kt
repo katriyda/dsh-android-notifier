@@ -22,7 +22,19 @@ class Notifier(private val context: Context) {
         @Volatile
         var foreground = false
 
+        @Volatile
+        private var channelsReady = false
+
         fun ensureChannels(context: Context) {
+            if (channelsReady) return
+            synchronized(this) {
+                if (channelsReady) return
+                createChannels(context)
+                channelsReady = true
+            }
+        }
+
+        private fun createChannels(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val attention = NotificationChannel(CH_ATTENTION, context.getString(R.string.channel_attention), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = context.getString(R.string.channel_attention_desc)
@@ -60,7 +72,7 @@ class Notifier(private val context: Context) {
             return
         }
         ensureChannels(context)
-        val label = title.ifBlank { "会话" }
+        val label = title.ifBlank { context.getString(R.string.session_fallback) }
         val notification = when (kind) {
             "question", "approval", "plan-review" -> attention(kind, sessionId, label)
             else -> complete(sessionId, label)
@@ -108,9 +120,9 @@ class Notifier(private val context: Context) {
             .build()
 
     private fun hintFor(kind: String): String = when (kind) {
-        "approval" -> "点按查看并审批"
-        "plan-review" -> "点按查看并确认计划"
-        else -> "点按查看并回答"
+        "approval" -> context.getString(R.string.notify_approval_hint)
+        "plan-review" -> context.getString(R.string.notify_plan_hint)
+        else -> context.getString(R.string.notify_question_hint)
     }
 
     private fun base(channel: String): Notification.Builder =
@@ -138,8 +150,12 @@ object AppVisibility {
     }
 }
 
+/** Asks for the notification permission once; the system stops showing the prompt anyway. */
 internal fun Activity.ensureNotificationPermission() {
     if (android.os.Build.VERSION.SDK_INT < 33) return
+    val settings = Settings(this)
+    if (settings.notificationsAsked) return
+    settings.notificationsAsked = true
     if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
     requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
 }

@@ -23,11 +23,6 @@ class Settings(context: Context) {
         get() = prefs.getLong("push_cursor", -1L)
         set(value) = prefs.edit().putLong("push_cursor", value).apply()
 
-    /** Optional shared key checked by the plugin endpoint. */
-    var pushKey: String
-        get() = prefs.getString("push_key", "") ?: ""
-        set(value) = prefs.edit().putString("push_key", value).apply()
-
     /** Gear position in dp, measured from the content area's top and end edge. */
     var gearTop: Int
         get() = prefs.getInt("gear_top", 56)

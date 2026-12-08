@@ -40,7 +40,7 @@ class NotifyService : Service() {
     private fun connectPush() {
         val base = Settings(this).baseUrl ?: return
         if (push != null) return
-        push = DshPushClient(this, base, Settings(this).pushKey).also { it.start() }
+        push = DshPushClient(this, base).also { it.start() }
     }
 
     private fun applyWakeLock() {
