@@ -17,7 +17,7 @@
 
 在 DSH 的 **Plugins → Add plugin** 里选择本仓库的 `notifier-plugin/` 目录，装好后刷新页面。
 
-可选：在插件行的 config 里设置 `key`，两个端点就会要求 `?key=<值>`；不设置则只适合可信局域网。
+可选：在插件行的 config 里设置 `key`，两个端点就会要求 `?key=<值>`；不设置则只适合可信局域网。注意 App 不会发送 `key`，设了它之后 App 会收到 401，这个开关是留给其他客户端的。
 
 ### 2. App
 
@@ -63,9 +63,9 @@ cd android
 
 本地已带 `mise.toml`（JDK 21 + Gradle 9.8.1），`mise exec -- ./gradlew :app:assembleDebug` 也可以。
 
-依赖版本：AGP 9.4.1、Compose BOM 2026.12.00、activity-compose 1.13.0、OkHttp 5.5.1、kotlinx-coroutines 1.11.0。没有布局 XML（`strings.xml`、矢量图标、manifest 仍是 Android 资源）。
+依赖版本：AGP 9.4.1、Compose BOM 2026.12.00、activity-compose 1.13.0、kotlinx-coroutines 1.11.0。推送端点用 `HttpURLConnection` 自己读 SSE，没有 HTTP 客户端依赖。没有布局 XML（`strings.xml`、矢量图标、manifest 仍是 Android 资源）。
 
-页面用原生 `FrameLayout` 托管 `WebView`，Compose 只负责画在它上面的齿轮、进度条和设置面板：把 `WebView` 放进 Compose 的 `AndroidView` 时，它的 CSS 视口会退化成 0，页面里 `100%`／`vh` 撑满高度的布局会整片空白。release 构建开了 R8 与资源压缩（APK 约 1.4 MB）。
+页面用原生 `FrameLayout` 托管 `WebView`，Compose 只负责画在它上面的齿轮、进度条和设置面板：把 `WebView` 放进 Compose 的 `AndroidView` 时，它的 CSS 视口会退化成 0，页面里 `100%`／`vh` 撑满高度的布局会整片空白。release 构建开了 R8 与资源压缩，并且只带 `arm64-v8a`（debug 保留全部 ABI 以便跑模拟器），APK 约 1.2 MB。
 
 ## 签名
 

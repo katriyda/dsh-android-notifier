@@ -34,12 +34,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
@@ -48,7 +46,6 @@ class MainActivity : ComponentActivity() {
     private val notifier by lazy { Notifier(this) }
     private val downloader by lazy { Downloader(this) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var pushJob: Job? = null
 
     private var ui by mutableStateOf(UiState())
     private var pageLoaded = false
@@ -248,10 +245,6 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- debug + downloads
 
-    fun onPluginReady() {
-        Log.i(Notifier.TAG, "HELLO")
-    }
-
     fun beginDownload(name: String, mimeType: String): String = downloader.begin(name, mimeType)
 
     fun appendDownload(id: String, base64: String): Boolean = downloader.chunk(id, base64)
@@ -339,13 +332,6 @@ class MainActivity : ComponentActivity() {
             && checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
         ) {
             missing += Manifest.permission.ACCESS_LOCAL_NETWORK
-        }
-        if (Build.VERSION.SDK_INT >= 33
-            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            && !settings.notificationsAsked
-        ) {
-            settings.notificationsAsked = true
-            missing += Manifest.permission.POST_NOTIFICATIONS
         }
         return missing
     }
