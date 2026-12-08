@@ -33,6 +33,9 @@ jobs:
       - name: Check plugin scripts
         run: node --check notifier-plugin/index.js
 
+      - name: Test plugin state machine
+        run: node --test notifier-plugin/test/*.test.mjs
+
       - name: Configure release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.DSH_KEYSTORE_BASE64 }}

@@ -96,6 +96,16 @@ data class UiState(
     val updateDownloadUrl: String? = null,
     val notificationsAllowed: Boolean = true,
     val pushConnected: Boolean = false,
+    val islandEnabled: Boolean = true,
+    val perSessionAlert: Boolean = true,
+    val doneDwellSec: Int = 15,
+    val quietEnabled: Boolean = false,
+    val hideOnLock: Boolean = true,
+    val doneNotify: Boolean = false,
+    val offlineAlert: Boolean = true,
+    val islandStatus: String = "",
+    val islandHint: Boolean = false,
+    val pluginLegacy: Boolean = false,
 )
 
 private val LightColors = lightColorScheme(
@@ -156,6 +166,15 @@ fun DshApp(
     onQuit: () -> Unit,
     onGearMoved: (Int, Int) -> Unit,
     onOpenGear: () -> Unit,
+    onIslandEnabled: (Boolean) -> Unit,
+    onPerSessionAlert: (Boolean) -> Unit,
+    onDoneDwell: (Int) -> Unit,
+    onQuiet: (Boolean) -> Unit,
+    onHideOnLock: (Boolean) -> Unit,
+    onDoneNotify: (Boolean) -> Unit,
+    onOfflineAlert: (Boolean) -> Unit,
+    onTestIsland: () -> Unit,
+    onPromotionSettings: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
     Box(Modifier.fillMaxSize()) {
@@ -316,6 +335,15 @@ fun DshApp(
                                     onOpenUpdate = onOpenUpdate,
                                     onDismiss = onClosePanel,
                                     onQuit = onQuit,
+                                    onIslandEnabled = onIslandEnabled,
+                                    onPerSessionAlert = onPerSessionAlert,
+                                    onDoneDwell = onDoneDwell,
+                                    onQuiet = onQuiet,
+                                    onHideOnLock = onHideOnLock,
+                                    onDoneNotify = onDoneNotify,
+                                    onOfflineAlert = onOfflineAlert,
+                                    onTestIsland = onTestIsland,
+                                    onPromotionSettings = onPromotionSettings,
                                 )
                                 Panel.None -> Unit
                             }
@@ -400,6 +428,15 @@ private fun GearPanel(
     onOpenUpdate: () -> Unit,
     onDismiss: () -> Unit,
     onQuit: () -> Unit,
+    onIslandEnabled: (Boolean) -> Unit,
+    onPerSessionAlert: (Boolean) -> Unit,
+    onDoneDwell: (Int) -> Unit,
+    onQuiet: (Boolean) -> Unit,
+    onHideOnLock: (Boolean) -> Unit,
+    onDoneNotify: (Boolean) -> Unit,
+    onOfflineAlert: (Boolean) -> Unit,
+    onTestIsland: () -> Unit,
+    onPromotionSettings: () -> Unit,
 ) {
     PanelTitle(stringResource(R.string.panel_title))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -437,7 +474,58 @@ private fun GearPanel(
     TextButton(onClick = onNotificationSettings, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.notification_settings))
     }
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(10.dp))
+    SectionLabel(stringResource(R.string.island_channel_name))
+    SettingRow(stringResource(R.string.settings_island), state.islandEnabled, onIslandEnabled)
+    if (!state.islandEnabled) {
+        Hint(stringResource(R.string.settings_island_off_fallback))
+    }
+    if (state.islandHint) {
+        Hint(stringResource(R.string.settings_island_plain_hint))
+    }
+    SettingRow(stringResource(R.string.settings_per_session), state.perSessionAlert, onPerSessionAlert)
+    Hint(stringResource(R.string.settings_per_session_hint))
+    Spacer(Modifier.height(6.dp))
+    Text(
+        stringResource(R.string.settings_done_dwell),
+        fontSize = 14.sp,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (option in listOf(0, 15, 60)) {
+            val selected = state.doneDwellSec == option
+            TextButton(onClick = { onDoneDwell(option) }) {
+                Text(
+                    text = stringResource(
+                        when (option) {
+                            0 -> R.string.settings_done_dwell_0
+                            15 -> R.string.settings_done_dwell_15
+                            else -> R.string.settings_done_dwell_60
+                        },
+                    ),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+    SettingRow(stringResource(R.string.settings_quiet), state.quietEnabled, onQuiet)
+    Hint(stringResource(R.string.settings_quiet_hint))
+    SettingRow(stringResource(R.string.settings_hide_lock), state.hideOnLock, onHideOnLock)
+    Hint(stringResource(R.string.settings_hide_lock_hint))
+    SettingRow(stringResource(R.string.settings_done_notify), state.doneNotify, onDoneNotify)
+    SettingRow(stringResource(R.string.settings_offline_alert), state.offlineAlert, onOfflineAlert)
+    Spacer(Modifier.height(10.dp))
+    SectionLabel(stringResource(R.string.selfcheck_title))
+    Text(state.islandStatus, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+    TextButton(onClick = onPromotionSettings) { Text(stringResource(R.string.selfcheck_action)) }
+    OutlinedButton(onClick = onTestIsland, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.test_island))
+    }
+    if (state.pluginLegacy) {
+        Hint(stringResource(R.string.plugin_legacy))
+    }
+    Spacer(Modifier.height(10.dp))
     Text(
         stringResource(R.string.version_label, state.versionName),
         fontSize = 13.sp,
@@ -459,6 +547,40 @@ private fun GearPanel(
     OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.exit)) }
     Spacer(Modifier.height(6.dp))
     TextButton(onClick = onQuit, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.quit)) }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
 }
 
 @Composable

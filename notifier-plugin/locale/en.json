@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Push endpoint",
-    "description": "Detects completed turns, pending questions, approvals, and plan reviews inside the DSH server and streams them to the companion DSH Android app over the /_dsh-notify SSE and poll endpoints, which posts native notifications.",
+    "description": "Tracks running, waiting, approval, plan-review, finished and failed sessions inside the DSH server and streams them to the companion DSH Android app through the /_dsh-notify event stream, poll and state snapshot endpoints, which keeps notifications and the status island up to date.",
     "detail": "docs/DETAIL.md"
   }
 }

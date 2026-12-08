@@ -80,7 +80,15 @@ class MainActivity : ComponentActivity() {
             // Must be in place before buildUi: the overlay reads it once while composing.
             gearTopDp = settings.gearTop,
             gearEndDp = settings.gearEnd,
+            islandEnabled = settings.islandEnabled,
+            perSessionAlert = settings.perSessionAlert,
+            doneDwellSec = settings.doneDwellSec,
+            quietEnabled = settings.quietEnabled,
+            hideOnLock = settings.hideOnLock,
+            doneNotify = settings.doneNotify,
+            offlineAlert = settings.offlineAlert,
         )
+        refreshIslandStatus()
         buildUi(
             overlay = {
                 DshApp(
@@ -113,6 +121,15 @@ class MainActivity : ComponentActivity() {
                         ui = ui.copy(gearTopDp = top, gearEndDp = end)
                     },
                     onOpenGear = { ui = ui.copy(panel = Panel.Gear) },
+                    onIslandEnabled = { checked -> updateIsland(checked) },
+                    onPerSessionAlert = { checked -> settings.perSessionAlert = checked; ui = ui.copy(perSessionAlert = checked) },
+                    onDoneDwell = { seconds -> settings.doneDwellSec = seconds; ui = ui.copy(doneDwellSec = seconds); refreshIsland() },
+                    onQuiet = { checked -> settings.quietEnabled = checked; ui = ui.copy(quietEnabled = checked) },
+                    onHideOnLock = { checked -> settings.hideOnLock = checked; ui = ui.copy(hideOnLock = checked); refreshIsland() },
+                    onDoneNotify = { checked -> settings.doneNotify = checked; ui = ui.copy(doneNotify = checked) },
+                    onOfflineAlert = { checked -> settings.offlineAlert = checked; ui = ui.copy(offlineAlert = checked); refreshIsland() },
+                    onTestIsland = { NotifyService.startTestIsland(this) },
+                    onPromotionSettings = { openPromotionSettings() },
                 )
             },
         )
@@ -132,6 +149,7 @@ class MainActivity : ComponentActivity() {
             connect(settings.baseUrl!!)
         }
         intent.getStringExtra("dsh_session")?.let { focusSession(it) }
+        if (intent.getStringExtra("dsh_panel") != null) ui = ui.copy(panel = Panel.Gear)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -164,6 +182,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("dsh_session")?.let { focusSession(it) }
+        if (intent.getStringExtra("dsh_panel") != null) ui = ui.copy(panel = Panel.Gear)
     }
 
     override fun onResume() {
@@ -171,6 +190,7 @@ class MainActivity : ComponentActivity() {
         AppVisibility.onActivityResumed()
         ui = ui.copy(notificationsAllowed = notificationsAllowed())
         refreshStatus()
+        refreshIslandStatus()
         if (ui.panel == Panel.Error && ui.errorOfferSettings && localNetworkGranted()) {
             ui = ui.copy(panel = Panel.None)
             settings.baseUrl?.let { connect(it) }
@@ -519,6 +539,8 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------------- session focus
 
     private fun focusSession(sessionId: String) {
+        settings.focus(sessionId)
+        refreshIsland()
         if (!pageLoaded) {
             pendingSession = sessionId
             return
@@ -608,6 +630,45 @@ class MainActivity : ComponentActivity() {
         ui = ui.copy(statusTone = tone, statusText = text)
     }
 
+    private fun updateIsland(enabled: Boolean) {
+        settings.islandEnabled = enabled
+        val hint = enabled && !Notifier.canPromote(this) && !settings.islandHintShown
+        if (hint) settings.islandHintShown = true
+        ui = ui.copy(islandEnabled = enabled, islandHint = hint, islandStatus = islandStatusText())
+        startKeepAlive()
+        refreshIsland()
+    }
+
+    private fun refreshIsland() {
+        startKeepAlive()
+    }
+
+    private fun refreshIslandStatus() {
+        ui = ui.copy(islandStatus = islandStatusText(), pluginLegacy = settings.pluginLegacy)
+    }
+
+    /** What this phone would actually do with the island, read from the system itself. */
+    private fun islandStatusText(): String = when {
+        !settings.islandEnabled || !notificationsAllowed() -> getString(R.string.selfcheck_off)
+        !Notifier.canPromote(this) -> getString(R.string.selfcheck_plain)
+        Build.MANUFACTURER.uppercase() in ISLAND_ROMS -> getString(R.string.selfcheck_rom)
+        else -> getString(R.string.selfcheck_chip)
+    }
+
+    private fun openPromotionSettings() {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= 36) {
+                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
+            } else {
+                Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        } catch (error: Exception) {
+            Log.w(Notifier.TAG, "promotion settings unavailable", error)
+            openSystemSettings(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS, extraPackage = true)
+        }
+    }
+
     private fun checkUpdates() {
         ui = ui.copy(updateText = getString(R.string.update_checking), updateDownloadUrl = null)
         Updater.check(versionName) { outcome ->
@@ -665,5 +726,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val LOCAL_NETWORK_REQUEST = 2
         const val FILE_CHOOSER_REQUEST = 3
+        val ISLAND_ROMS = setOf("XIAOMI", "OPPO", "HONOR")
     }
 }

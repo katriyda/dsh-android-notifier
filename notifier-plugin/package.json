@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-android-notifier",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,17 +8,21 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "files": [
     "index.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "test/*.mjs"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
-  "description": "Server-side session watcher that streams completion and interaction events to the DSH Android app over a local HTTP endpoint."
+  "description": "Server-side session watcher that streams session state and interaction events to the DSH Android app over local HTTP endpoints."
 }

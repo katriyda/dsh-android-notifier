@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "安卓推送端点",
-    "description": "在 DSH 服务端检测会话完成、待回答、待审批与计划待确认，并通过 /_dsh-notify 的 SSE 与轮询端点推送给配套的 DSH 安卓 App，由它发出原生系统通知。",
+    "description": "在 DSH 服务端跟踪每个会话的运行、待回答、待审批、计划待确认与结束状态，通过 /_dsh-notify 的事件流、补拉与状态快照推送给配套的 DSH 安卓 App，由它维持通知与状态岛。",
     "detail": "docs/DETAIL.md"
   }
 }
