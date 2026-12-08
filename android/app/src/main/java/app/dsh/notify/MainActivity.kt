@@ -76,6 +76,14 @@ class MainActivity : ComponentActivity() {
 
         web = WebView(this)
         setupWebView()
+        ui = ui.copy(
+            keepAwake = settings.keepAwake,
+            versionName = versionName,
+            notificationsAllowed = notificationsAllowed(),
+            // Must be in place before buildUi: the overlay reads it once while composing.
+            gearTopDp = settings.gearTop,
+            gearEndDp = settings.gearEnd,
+        )
         buildUi(
             overlay = {
                 DshApp(
@@ -121,7 +129,6 @@ class MainActivity : ComponentActivity() {
         }
 
         scheduleCatchUp()
-        ui = ui.copy(keepAwake = settings.keepAwake, versionName = versionName, notificationsAllowed = notificationsAllowed())
         if (settings.baseUrl == null) {
             ui = ui.copy(panel = Panel.Setup)
         } else {
