@@ -284,33 +284,43 @@ class DshPushClient(
                     return 0
                 }
                 val events = body.optJSONArray("events") ?: return 0
-                var delivered = 0
+                val parsed = mutableListOf<PushEvent>()
                 for (index in 0 until events.length()) {
                     val event = events.optJSONObject(index) ?: continue
                     val seq = event.optLong("seq", -1L)
                     if (seq <= settings.cursor) continue
                     val sessionId = event.optString("sessionId")
                     if (sessionId.isBlank()) continue
-                    notifier.onNotify(
-                        PushEvent(
-                            seq = seq,
-                            timeMs = event.optLong("time", 0L) * 1000L,
-                            kind = event.optString("kind"),
-                            sessionId = sessionId,
-                            title = event.optString("title"),
-                            summary = event.optString("summary"),
-                            awaitingKind = event.optString("awaitingKind").takeIf { it.isNotBlank() && it != "null" },
-                            reason = event.optString("reason").takeIf { it.isNotBlank() && it != "null" },
-                        ),
-                        allowInForeground = false,
+                    parsed += PushEvent(
+                        seq = seq,
+                        timeMs = event.optLong("time", 0L) * 1000L,
+                        kind = event.optString("kind"),
+                        sessionId = sessionId,
+                        title = event.optString("title"),
+                        summary = event.optString("summary"),
+                        awaitingKind = event.optString("awaitingKind").takeIf { it.isNotBlank() && it != "null" },
+                        reason = event.optString("reason").takeIf { it.isNotBlank() && it != "null" },
                     )
                     settings.cursor = seq
-                    delivered += 1
                 }
-                return delivered
+                val plan = resolveCatchUp(parsed)
+                for (event in plan.alerts) notifier.onNotify(event, allowInForeground = false)
+                for (sessionId in plan.clear) notifier.clearAttention(sessionId)
+                return parsed.size
             } finally {
                 http.disconnect()
             }
         }
     }
+}
+
+internal data class CatchUpPlan(val alerts: List<PushEvent>, val clear: Set<String>)
+
+internal fun resolveCatchUp(events: List<PushEvent>): CatchUpPlan {
+    val last = LinkedHashMap<String, PushEvent>()
+    for (event in events) last[event.sessionId] = event
+    val awaiting = setOf("question", "approval", "plan-review")
+    val alerts = last.values.filter { it.kind in awaiting || it.kind == "done" }
+    val clear = last.values.filter { it.kind !in awaiting }.map { it.sessionId }.toSet()
+    return CatchUpPlan(alerts, clear)
 }

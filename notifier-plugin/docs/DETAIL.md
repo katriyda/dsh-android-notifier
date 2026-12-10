@@ -9,19 +9,22 @@
   - `turn/end`（任何 reason）→ 进入「完成」（`error` 记为「出错」并带一句失败原因）；
   - `approval/asked` → 进入「待审批」，`approval/decided` → 回到「运行中」；
   - `ask_user_question` 的 `tool/call` → 进入「待回答」或「计划待确认」，对应的 `tool/result` → 回到「运行中」；
-  - `session/title` 与用户消息前缀作为会话标题。
+  - `session/title` 与用户消息前缀作为会话标题；
+  - `session/disposed` → 从注册表移除，并给新版 App 发 `session-end`，让已打开的岛立刻收回。
 - 过滤子智能体会话与空会话；同一会话同种提醒事件 3 秒内只发一条（状态事件不节流）。
 - 在 DSH 自己的 HTTP 服务上注册三个只读端点：
   - `GET /_dsh-notify/stream?since=<序号>&v=2`：SSE 长连接，先补发历史事件再实时推送。
   - `GET /_dsh-notify/poll?since=<序号>&v=2`：一次性返回积压事件，供 App 的定时补拉使用。
-  - `GET /_dsh-notify/state`：当前会话快照 `{ seq, protocol, sessions:[{id,title,phase,awaitingKind,summary,sinceMs,updatedAt}] }`，按 `updatedAt` 倒序。快照来自内存注册表，并会把「仍有未结束一轮」的会话补成 `running`（用 `agents.turnBoundaryOf` 判断），所以插件重启后也能给出当下正确状态。
+  - `GET /_dsh-notify/state`：当前会话快照 `{ seq, protocol, sessions:[{id,title,phase,awaitingKind,summary,sinceMs,updatedAt}] }`，按 `updatedAt` 倒序。快照来自内存注册表，并会把「仍有未结束一轮」的会话补成 `running`（用 `agents.turnBoundaryOf` 判断）；同时剔除已经不在 `sessions.list()` 里、或轮次已经结束却还停在等待/运行态的条目，避免会话关闭后留下幽灵。所以插件重启后也能给出当下正确状态。
 - 事件保留最近 1000 条；`since=latest` 从当前最新位置开始，避免首次安装刷出历史通知。
 
 ## 两种事件协议
 
-带 `?v=2` 的客户端额外收到 `running`、`turn-end`、`answer`、`answered`；不带的老客户端仍然只收 `approval`、`question`、`plan-review`、`done`，行为与 0.1.x 完全一致。事件对象在原字段（`seq/time/kind/sessionId/title`）之外增加了可选的 `summary`、`awaitingKind`、`reason`、`startedAt`、`id`、`outcome`。
+带 `?v=2` 的客户端额外收到 `running`、`turn-end`、`answer`、`answered`、`session-end`；不带的老客户端仍然只收 `approval`、`question`、`plan-review`、`done`，行为与 0.1.x 完全一致。事件对象在原字段（`seq/time/kind/sessionId/title`）之外增加了可选的 `summary`、`awaitingKind`、`reason`、`startedAt`、`id`、`outcome`。
 
-`done` 保留原语义（正常结束），`turn-end` 覆盖所有结束原因；App 用 `turn-end` 维护岛，`done` 只用于「完成通知」开关。
+`done` 保留原语义（正常结束），`turn-end` 覆盖所有结束原因；App 用 `turn-end` 维护岛，`done` 只用于「完成通知」开关。`session-end` 只在会话真正从内存里销毁时发出（删除、关闭、进程内销毁）。
+
+运行中和等待中的会话不会因为时间久了被清掉；只有已经结束的条目按 30 分钟过期，最多保留 32 个。
 
 ## 配置
 

@@ -66,6 +66,7 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
         var runSinceMs: Long = 0,
         var awaitSinceMs: Long = 0,
         var updatedAt: Long = 0,
+        var lastSeq: Long = 0,
         var labelFromNumber: Boolean = false,
     )
 
@@ -86,10 +87,26 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
             if (demoIds.isNotEmpty()) clearDemo()
             val now = clock()
             val eventTime = if (event.timeMs > 0) minOf(event.timeMs, now) else now
+            if (event.kind !in KNOWN_KINDS) return@synchronized
             val state = sessions[event.sessionId] ?: newState(event.sessionId)
+            if (event.seq > 0 && state.lastSeq > 0 && event.seq <= state.lastSeq) return@synchronized
+            if (event.seq > 0) state.lastSeq = event.seq
+            if (event.kind == "session-end") {
+                sessions.remove(state.id)
+                return@synchronized
+            }
             assignLabel(state, event.title)
             state.updatedAt = now
             when (event.kind) {
+                "done" -> {
+                    if (state.phase != Phase.DONE && state.phase != Phase.ERROR) {
+                        state.phase = Phase.DONE
+                        state.awaitingKind = null
+                        state.summary = ""
+                        state.runSinceMs = 0
+                        state.awaitSinceMs = 0
+                    }
+                }
                 "running" -> {
                     state.phase = Phase.RUNNING
                     state.awaitingKind = null
@@ -205,6 +222,12 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
 
     fun size(): Int = synchronized(lock) { sessions.size }
 
+    fun isAwaiting(id: String): Boolean = synchronized(lock) { sessions[id]?.phase == Phase.AWAITING }
+
+    fun awaitingIds(): Set<String> = synchronized(lock) {
+        sessions.values.filter { it.phase == Phase.AWAITING }.map { it.id }.toSet()
+    }
+
     fun clear() {
         synchronized(lock) {
             sessions.clear()
@@ -216,10 +239,10 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
         }
     }
 
-    fun build(now: Long, dwellMs: Long, connected: Boolean, focusSession: String?): IslandModel {
+    fun build(now: Long, dwellMs: Long, connected: Boolean, focusSession: String?, liveTtlMs: Long = NEVER_EXPIRE_MS): IslandModel {
         synchronized(lock) {
             if (demoUntil > 0L && now >= demoUntil) clearDemo()
-            prune(now)
+            prune(now, liveTtlMs)
             for (state in sessions.values) {
                 if ((state.phase == Phase.DONE || state.phase == Phase.ERROR) && now - state.updatedAt > dwellMs) {
                     state.phase = Phase.IDLE
@@ -279,11 +302,20 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
         return state
     }
 
-    private fun prune(now: Long) {
-        val gone = sessions.values.filter { now - it.updatedAt > IDLE_TTL_MS }
+    private fun prune(now: Long, liveTtlMs: Long) {
+        val gone = sessions.values.filter { state ->
+            val ttl = when (state.phase) {
+                Phase.RUNNING, Phase.AWAITING -> liveTtlMs
+                else -> IDLE_TTL_MS
+            }
+            ttl != NEVER_EXPIRE_MS && now - state.updatedAt > ttl
+        }
         for (state in gone) sessions.remove(state.id)
         if (sessions.size > MAX_SESSIONS) {
-            val stale = sessions.values.sortedBy { it.updatedAt }.take(sessions.size - MAX_SESSIONS)
+            val stale = sessions.values
+                .filter { it.phase == Phase.IDLE || it.phase == Phase.DONE || it.phase == Phase.ERROR }
+                .sortedBy { it.updatedAt }
+                .take(sessions.size - MAX_SESSIONS)
             for (state in stale) sessions.remove(state.id)
         }
     }
@@ -377,10 +409,15 @@ class IslandRegistry(private val clock: () -> Long = System::currentTimeMillis) 
     companion object {
         const val MAX_ROWS = 4
         const val PREVIEW_MS = 12_000L
+        const val NEVER_EXPIRE_MS = Long.MAX_VALUE
         private const val MAX_SESSIONS = 32
         private const val IDLE_TTL_MS = 30 * 60_000L
         private const val MICRO_TURN_MS = 2_000L
         private const val PRIMARY_LOCK_MS = 30_000L
+        private val KNOWN_KINDS = setOf(
+            "running", "turn-end", "approval", "question", "plan-review",
+            "answer", "answered", "done", "session-end",
+        )
 
         fun labelText(title: String): String {
             val collapsed = title.replace(Regex("\\s+"), " ").trim()

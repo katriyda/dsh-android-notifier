@@ -27,6 +27,7 @@ class Notifier(private val context: Context) {
 
         private const val PROMOTED_EXTRA = "android.requestPromotedOngoing"
         private const val POST_GAP_MS = 600L
+        private const val TEST_SESSION_ID = "test-session"
 
         @Volatile
         var foreground = false
@@ -150,6 +151,30 @@ class Notifier(private val context: Context) {
         }
     }
 
+    fun clearAttention(sessionId: String) {
+        try {
+            manager.cancel(sessionId, sessionId.hashCode())
+        } catch (error: SecurityException) {
+            Log.w(TAG, "CLEAR failed: notifications not permitted", error)
+        }
+    }
+
+    fun reconcileAttention(awaitingIds: Set<String>) {
+        try {
+            for (active in manager.activeNotifications) {
+                val tag = active.tag ?: continue
+                if (active.notification.channelId != CH_ATTENTION) continue
+                if (active.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) continue
+                if (tag == TEST_SESSION_ID) continue
+                if (tag in awaitingIds) continue
+                manager.cancel(tag, active.id)
+                Log.i(TAG, "CLEAR stale attention session=$tag")
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "CLEAR reconcile failed", error)
+        }
+    }
+
     fun showTest() {
         ensureChannels(context)
         onNotify(
@@ -157,7 +182,7 @@ class Notifier(private val context: Context) {
                 seq = 0,
                 timeMs = System.currentTimeMillis(),
                 kind = "approval",
-                sessionId = "test-session",
+                sessionId = TEST_SESSION_ID,
                 title = context.getString(R.string.test_notification),
                 summary = context.getString(R.string.notify_approval_hint),
             ),

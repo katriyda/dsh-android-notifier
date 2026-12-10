@@ -36,6 +36,10 @@ jobs:
       - name: Test plugin state machine
         run: node --test notifier-plugin/test/*.test.mjs
 
+      - name: Test app state machine
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
       - name: Configure release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.DSH_KEYSTORE_BASE64 }}

@@ -236,6 +236,14 @@ export function apply(ctx, config) {
     emit('answered', session, {}, { v2: true })
   }
 
+  ctx.on('session/disposed', (session) => {
+    const id = String(session.id)
+    clearPendingOf(id)
+    emit('session-end', session, {}, { v2: true })
+    registry.delete(id)
+    titles.delete(id)
+  })
+
   ctx.on('session/event', (session, event) => {
     if (muted(session)) return
     switch (event.type) {
@@ -301,10 +309,12 @@ export function apply(ctx, config) {
 
   function pruneRegistry(now) {
     for (const [id, state] of registry) {
-      if (now - state.updatedAt > REGISTRY_TTL_MS) registry.delete(id)
+      const finished = state.phase === 'DONE' || state.phase === 'ERROR'
+      if (finished && now - state.updatedAt > REGISTRY_TTL_MS) registry.delete(id)
     }
     if (registry.size > MAX_SESSIONS) {
       const stale = [...registry.values()]
+        .filter(state => state.phase === 'DONE' || state.phase === 'ERROR')
         .sort((a, b) => a.updatedAt - b.updatedAt)
         .slice(0, registry.size - MAX_SESSIONS)
       for (const state of stale) registry.delete(state.id)
@@ -314,16 +324,28 @@ export function apply(ctx, config) {
   function snapshot() {
     const now = Date.now()
     let listed = []
+    let listedOk = false
     try {
       listed = ctx.sessions.list()
+      listedOk = true
     } catch (error) {
       ctx.logger?.warn?.(`dsh-android-notifier: sessions.list failed: ${error.message}`)
     }
+    const liveIds = new Set()
+    const openIds = new Set()
     for (const session of listed) {
-      if (muted(session)) continue
       const id = String(session.id)
+      liveIds.add(id)
+      let open = false
+      try {
+        open = Boolean(openTurn(session))
+      } catch {
+        open = false
+      }
+      if (open) openIds.add(id)
+      if (muted(session)) continue
       if (registry.has(id)) continue
-      if (!openTurn(session)) continue
+      if (!open) continue
       registry.set(id, {
         id,
         title: titles.get(id) ?? '',
@@ -334,6 +356,13 @@ export function apply(ctx, config) {
         awaitSinceMs: 0,
         updatedAt: now,
       })
+    }
+    if (listedOk) {
+      for (const [id, state] of registry) {
+        const pending = state.phase === 'RUNNING' || state.phase === 'AWAITING'
+        if (!pending) continue
+        if (!liveIds.has(id) || !openIds.has(id)) registry.delete(id)
+      }
     }
     pruneRegistry(now)
     const sessions = [...registry.values()]

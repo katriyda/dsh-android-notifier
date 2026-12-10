@@ -53,10 +53,6 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("done_notify", false)
         set(value) = prefs.edit().putBoolean("done_notify", value).apply()
 
-    var offlineAlert: Boolean
-        get() = prefs.getBoolean("offline_alert", true)
-        set(value) = prefs.edit().putBoolean("offline_alert", value).apply()
-
     var islandHintShown: Boolean
         get() = prefs.getBoolean("island_hint_shown", false)
         set(value) = prefs.edit().putBoolean("island_hint_shown", value).apply()

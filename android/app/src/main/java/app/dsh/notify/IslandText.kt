@@ -125,6 +125,11 @@ object IslandText {
     }
 
     fun expanded(context: Context, model: IslandModel, now: Long = System.currentTimeMillis()): String {
+        if (model.rows.size <= 1 && model.moreCount == 0 &&
+            (model.overall == Overall.AWAITING || model.overall == Overall.RUNNING)
+        ) {
+            return ""
+        }
         val lines = mutableListOf<String>()
         for (row in model.rows) {
             val marker = if (row.primary) "●" else "○"

@@ -85,7 +85,6 @@ class MainActivity : ComponentActivity() {
             quietEnabled = settings.quietEnabled,
             hideOnLock = settings.hideOnLock,
             doneNotify = settings.doneNotify,
-            offlineAlert = settings.offlineAlert,
         )
         refreshIslandStatus()
         buildUi(
@@ -126,7 +125,6 @@ class MainActivity : ComponentActivity() {
                     onQuiet = { checked -> settings.quietEnabled = checked; ui = ui.copy(quietEnabled = checked) },
                     onHideOnLock = { checked -> settings.hideOnLock = checked; ui = ui.copy(hideOnLock = checked); refreshIsland() },
                     onDoneNotify = { checked -> settings.doneNotify = checked; ui = ui.copy(doneNotify = checked) },
-                    onOfflineAlert = { checked -> settings.offlineAlert = checked; ui = ui.copy(offlineAlert = checked); refreshIsland() },
                     onPreviewIsland = { NotifyService.startTestIsland(this) },
                 )
             },

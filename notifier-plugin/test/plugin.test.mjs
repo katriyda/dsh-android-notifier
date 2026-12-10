@@ -32,8 +32,18 @@ function harness({ sessions = [], openTurns = [], now = () => Date.now() } = {})
   }
   apply(ctx, {})
 
-  const emit = (session, event) => {
-    for (const handler of listeners.get('session/event') ?? []) handler(session, event)
+  const emit = (sessionObject, event) => {
+    const id = String(sessionObject.id)
+    if (!sessions.some(entry => String(entry.id) === id)) sessions.push(sessionObject)
+    for (const handler of listeners.get('session/event') ?? []) handler(sessionObject, event)
+  }
+  const dispose = sessionObject => {
+    const id = String(sessionObject.id)
+    const liveIndex = sessions.findIndex(entry => String(entry.id) === id)
+    if (liveIndex >= 0) sessions.splice(liveIndex, 1)
+    const openIndex = openTurns.indexOf(id)
+    if (openIndex >= 0) openTurns.splice(openIndex, 1)
+    for (const handler of listeners.get('session/disposed') ?? []) handler(sessionObject)
   }
   const advance = ms => {
     clock += ms
@@ -41,7 +51,7 @@ function harness({ sessions = [], openTurns = [], now = () => Date.now() } = {})
   const restore = () => {
     Date.now = realNow
   }
-  return { ctx, routes, emit, advance, restore }
+  return { ctx, routes, emit, dispose, advance, restore, live: sessions, open: openTurns }
 }
 
 function fakeReq(url, method = 'GET') {
@@ -109,9 +119,14 @@ function frameData(chunks) {
 const session = id => ({ id, header: { id }, createdAt: Date.now() })
 
 function turnStart(ref, sessionObject) {
+  const id = String(sessionObject.id)
+  if (!ref.open.includes(id)) ref.open.push(id)
   ref.emit(sessionObject, { type: 'turn/start', data: { turn: 1 } })
 }
 function turnEnd(ref, sessionObject, reason) {
+  const id = String(sessionObject.id)
+  const index = ref.open.indexOf(id)
+  if (index >= 0) ref.open.splice(index, 1)
   ref.emit(sessionObject, { type: 'turn/end', data: { turn: 1, reason } })
 }
 
@@ -331,5 +346,89 @@ test('an old client sees exactly the events it always saw', () => {
   for (const event of legacy.events) {
     for (const field of ['seq', 'time', 'kind', 'sessionId', 'title']) assert.equal(typeof event[field], field === 'kind' || field === 'sessionId' || field === 'title' ? 'string' : 'number')
   }
+  ref.restore()
+})
+
+test('disposing a session removes it from state and tells v2 clients', () => {
+  const s = session('s1')
+  const ref = harness({ sessions: [s], openTurns: ['s1'] })
+  turnStart(ref, s)
+  ref.emit(s, {
+    type: 'tool/call',
+    data: { callId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'q1', header: '确认？' }] }) },
+  })
+  const before = getJson(ref, '/_dsh-notify/state')
+  assert.equal(before.sessions[0].phase, 'AWAITING')
+
+  ref.dispose(s)
+  const after = getJson(ref, '/_dsh-notify/state')
+  assert.deepEqual(after.sessions, [], 'a disposed session must not linger in the snapshot')
+
+  const modern = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events.map(event => event.kind)
+  assert.equal(modern.at(-1), 'session-end')
+  const legacy = getJson(ref, '/_dsh-notify/poll?since=0').events.map(event => event.kind)
+  assert.equal(legacy.includes('session-end'), false, 'legacy clients never receive v2-only events')
+  ref.restore()
+})
+
+test('the snapshot drops registry entries whose session is no longer live', () => {
+  const s = session('s1')
+  const ref = harness({ sessions: [s], openTurns: ['s1'] })
+  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
+  assert.equal(getJson(ref, '/_dsh-notify/state').sessions[0].phase, 'AWAITING')
+
+  ref.live.length = 0
+  const state = getJson(ref, '/_dsh-notify/state')
+  assert.deepEqual(state.sessions, [], 'a closed session must not survive its live store entry')
+  ref.restore()
+})
+
+test('the snapshot drops a live entry whose turn is no longer open', () => {
+  const s = session('s1')
+  const openTurns = ['s1']
+  const ref = harness({ sessions: [s], openTurns })
+  turnStart(ref, s)
+  ref.emit(s, {
+    type: 'tool/call',
+    data: { callId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'q1', header: '确认？' }] }) },
+  })
+
+  openTurns.length = 0
+  assert.deepEqual(getJson(ref, '/_dsh-notify/state').sessions, [])
+  ref.restore()
+})
+
+test('a live session with an open turn keeps its waiting state', () => {
+  const s = session('s1')
+  const ref = harness({ sessions: [s], openTurns: ['s1'] })
+  turnStart(ref, s)
+  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
+  ref.advance(30_000)
+  const state = getJson(ref, '/_dsh-notify/state').sessions[0]
+  assert.equal(state.phase, 'AWAITING')
+  assert.equal(state.sinceMs !== undefined, true)
+  ref.restore()
+})
+
+test('a long wait is never pruned while nothing has finished', () => {
+  const s = session('s1')
+  const ref = harness({ sessions: [s], openTurns: ['s1'] })
+  turnStart(ref, s)
+  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
+  ref.advance(90 * 60_000)
+  const state = getJson(ref, '/_dsh-notify/state').sessions[0]
+  assert.equal(state.phase, 'AWAITING', 'a question open for over an hour must still be listed')
+  ref.restore()
+})
+
+test('the session cap only evicts finished entries', () => {
+  const ref = harness()
+  for (let index = 0; index < 40; index += 1) {
+    const s = session(`s${index}`)
+    turnStart(ref, s)
+    ref.emit(s, { type: 'approval/asked', data: { id: `a${index}`, toolName: 'bash' } })
+  }
+  const state = getJson(ref, '/_dsh-notify/state')
+  assert.equal(state.sessions.length, 40, 'a flood of waiting sessions must not hide any of them')
   ref.restore()
 })

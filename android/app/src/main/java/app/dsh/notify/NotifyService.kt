@@ -28,6 +28,7 @@ class NotifyService : Service(), PushListener {
         private const val HEARTBEAT_IDLE_MS = 240_000L
         private const val HEARTBEAT_WAITING_MS = 60_000L
         private const val MAX_REPOSTS = 2
+        private const val LEGACY_LIVE_TTL_MS = 30 * 60_000L
 
         fun requestRepost(context: Context) {
             val intent = Intent(context, NotifyService::class.java).setAction(ACTION_REPOST)
@@ -138,17 +139,20 @@ class NotifyService : Service(), PushListener {
             dwellMs = settings.doneDwellSec * 1000L,
             connected = connected,
             focusSession = settings.focusedSession(),
+            liveTtlMs = liveTtlMs(),
         )
         awaitingState = model.overall == Overall.AWAITING
         return notifier.islandNotification(model, connected, Notifier.hostOf(settings.baseUrl))
     }
 
     private fun connectedOrGrace(): Boolean {
-        if (!settings.offlineAlert) return true
         if (PushRuntime.connected.value) return true
         val since = disconnectedSince
         return since != 0L && System.currentTimeMillis() - since < OFFLINE_GRACE_MS
     }
+
+    private fun liveTtlMs(): Long =
+        if (settings.pluginLegacy) LEGACY_LIVE_TTL_MS else IslandRegistry.NEVER_EXPIRE_MS
 
     private fun refresh() {
         if (!foregroundStarted) return
@@ -158,9 +162,11 @@ class NotifyService : Service(), PushListener {
             dwellMs = settings.doneDwellSec * 1000L,
             connected = connected,
             focusSession = settings.focusedSession(),
+            liveTtlMs = liveTtlMs(),
         )
         awaitingState = model.overall == Overall.AWAITING
         scheduleDwellRefresh(model)
+        notifier.reconcileAttention(registry.awaitingIds())
         if (settings.islandEnabled) {
             notifier.showIsland(model, connected, Notifier.hostOf(settings.baseUrl))
         } else {
@@ -216,12 +222,14 @@ class NotifyService : Service(), PushListener {
         Log.i(Notifier.TAG, "PUSH event kind=${event.kind} session=${event.sessionId} seq=${event.seq}")
         registry.applyEvent(event)
         notifier.onNotify(event)
+        if (!registry.isAwaiting(event.sessionId)) notifier.clearAttention(event.sessionId)
         reposts = 0
         refresh()
     }
 
     override fun onSnapshot(seq: Long, sessions: List<SnapshotSession>) {
         registry.replaceFromSnapshot(seq, sessions)
+        notifier.reconcileAttention(registry.awaitingIds())
         reposts = 0
         refresh()
     }

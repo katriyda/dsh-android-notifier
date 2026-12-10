@@ -85,7 +85,7 @@
     <string name="island_title_done_n">全部完成</string>
     <string name="island_title_error_one">出错 · %s</string>
     <string name="island_title_offline">与 DSH 断开</string>
-    <string name="island_body_waiting">%s · 已等 %s</string>
+    <string name="island_body_waiting">已等 %2$s · %1$s</string>
     <string name="island_body_more_running">另 %d 个在跑</string>
     <string name="island_body_running_slowest">最久的「%s」跑了 %s</string>
     <string name="island_body_running_default">正在生成回复</string>
@@ -125,7 +125,6 @@
     <string name="settings_hide_lock">锁屏时隐藏任务名</string>
     <string name="settings_hide_lock_hint">锁屏上只显示数量，不显示具体任务。</string>
     <string name="settings_done_notify">任务完成时也提醒</string>
-    <string name="settings_offline_alert">连接断开时提醒</string>
     <string name="section_alerts">提醒</string>
     <string name="selfcheck_chip">状态栏会显示实时胶囊，通知栏也有一条汇总</string>
     <string name="selfcheck_rom">系统已接管状态栏胶囊，通知栏仍有一条汇总</string>

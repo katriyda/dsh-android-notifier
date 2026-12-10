@@ -102,7 +102,6 @@ data class UiState(
     val quietEnabled: Boolean = false,
     val hideOnLock: Boolean = true,
     val doneNotify: Boolean = false,
-    val offlineAlert: Boolean = true,
     val islandStatus: String = "",
     val islandHint: Boolean = false,
     val pluginLegacy: Boolean = false,
@@ -172,7 +171,6 @@ fun DshApp(
     onQuiet: (Boolean) -> Unit,
     onHideOnLock: (Boolean) -> Unit,
     onDoneNotify: (Boolean) -> Unit,
-    onOfflineAlert: (Boolean) -> Unit,
     onPreviewIsland: () -> Unit,
 ) {
     val dark = isSystemInDarkTheme()
@@ -336,7 +334,6 @@ fun DshApp(
                                     onQuiet = onQuiet,
                                     onHideOnLock = onHideOnLock,
                                     onDoneNotify = onDoneNotify,
-                                    onOfflineAlert = onOfflineAlert,
                                     onPreviewIsland = onPreviewIsland,
                                 )
                                 Panel.None -> Unit
@@ -429,7 +426,6 @@ private fun GearPanel(
     onQuiet: (Boolean) -> Unit,
     onHideOnLock: (Boolean) -> Unit,
     onDoneNotify: (Boolean) -> Unit,
-    onOfflineAlert: (Boolean) -> Unit,
 ) {
     PanelTitle(stringResource(R.string.panel_title))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -461,7 +457,6 @@ private fun GearPanel(
     SettingRow(stringResource(R.string.settings_per_session), state.perSessionAlert, onPerSessionAlert)
     Hint(stringResource(R.string.settings_per_session_hint))
     SettingRow(stringResource(R.string.settings_done_notify), state.doneNotify, onDoneNotify)
-    SettingRow(stringResource(R.string.settings_offline_alert), state.offlineAlert, onOfflineAlert)
     SettingRow(stringResource(R.string.settings_quiet), state.quietEnabled, onQuiet)
     Hint(stringResource(R.string.settings_quiet_hint))
 

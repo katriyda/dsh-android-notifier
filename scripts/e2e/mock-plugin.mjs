@@ -104,6 +104,11 @@ function apply(body) {
       sessions.delete(body.session)
       return
     }
+    case 'dispose': {
+      sessions.delete(body.session)
+      emit('session-end', { id: body.session, title: body.title ?? '' }, {}, true)
+      return
+    }
     default:
       throw new Error(`unknown mock event type: ${type}`)
   }
