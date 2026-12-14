@@ -15,7 +15,7 @@ class PushCatchUpJob : JobService() {
         }
         thread(name = "dsh-push-catchup") {
             val delivered = try {
-                DshPushClient.poll(this, base)
+                DshPushClient.catchUp(this, base)
             } catch (error: Exception) {
                 Log.w(Notifier.TAG, "PUSH catch-up failed", error)
                 0

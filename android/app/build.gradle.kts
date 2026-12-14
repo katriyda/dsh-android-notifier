@@ -42,8 +42,8 @@ android {
         applicationId = "app.dsh.notify"
         minSdk = 26
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.4.3"
+        versionCode = 13
+        versionName = "1.5.0"
     }
 
     signingConfigs {

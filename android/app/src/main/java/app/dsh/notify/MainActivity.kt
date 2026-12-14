@@ -183,6 +183,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppVisibility.onActivityResumed()
+        NotifyService.setPageOnline(this, pageLoaded)
+        NotifyService.requestResume(this)
         ui = ui.copy(notificationsAllowed = notificationsAllowed())
         refreshStatus()
         refreshIslandStatus()
@@ -425,6 +427,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 Log.i(Notifier.TAG, "PAGE finish ${url?.substringBefore('?')}")
                 pageLoaded = true
+                NotifyService.setPageOnline(this@MainActivity, true)
 
                 web.evaluateJavascript(DownloadHook.SCRIPT, null)
                 refreshStatus()
@@ -437,6 +440,7 @@ class MainActivity : ComponentActivity() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
                 pageLoaded = false
+                NotifyService.setPageOnline(this@MainActivity, false)
                 val description = error.description?.toString()
                 val blocked = !localNetworkGranted()
                     || description?.contains("ERR_LOCAL_NETWORK_PERMISSION_MISSING") == true
@@ -516,6 +520,7 @@ class MainActivity : ComponentActivity() {
 
     private fun focusSession(sessionId: String) {
         settings.focus(sessionId)
+        NotifyService.requestRead(this, sessionId)
         refreshIsland()
         if (!pageLoaded) {
             pendingSession = sessionId

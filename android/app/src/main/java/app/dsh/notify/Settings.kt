@@ -1,6 +1,7 @@
 package app.dsh.notify
 
 import android.content.Context
+import org.json.JSONObject
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("dsh-notifier", Context.MODE_PRIVATE)
@@ -61,6 +62,22 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("plugin_legacy", false)
         set(value) = prefs.edit().putBoolean("plugin_legacy", value).apply()
 
+    var bootId: String?
+        get() = prefs.getString("boot_id", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("boot_id", value).apply()
+
+    var cursorBoot: String?
+        get() = prefs.getString("cursor_boot", null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit().putString("cursor_boot", value).apply()
+
+    var lastConnectedAt: Long
+        get() = prefs.getLong("last_connected_at", 0L)
+        set(value) = prefs.edit().putLong("last_connected_at", value).apply()
+
+    var lastByteAt: Long
+        get() = prefs.getLong("last_byte_at", 0L)
+        set(value) = prefs.edit().putLong("last_byte_at", value).apply()
+
     var focusSession: String?
         get() = prefs.getString("focus_session", null)
         set(value) = prefs.edit().putString("focus_session", value).apply()
@@ -76,6 +93,42 @@ class Settings(context: Context) {
 
     fun focusedSession(): String? =
         focusSession?.takeIf { System.currentTimeMillis() - focusAtMs < focusWindowMs }
+
+    fun resetCursor(seq: Long, boot: String?) {
+        prefs.edit().putLong("push_cursor", seq).putString("cursor_boot", boot).apply()
+    }
+
+    fun alertKeys(): Set<String> = ledgerKeys(readLedger()).toSet()
+
+    fun markAlert(key: String) {
+        if (key.isBlank()) return
+        val ledger = readLedger()
+        if (ledger.has(key)) return
+        ledger.put(key, System.currentTimeMillis())
+        writeLedger(ledger)
+    }
+
+    fun pruneAlerts(nowMs: Long, keepMs: Long = 24 * 60 * 60_000L) {
+        val ledger = readLedger()
+        val stale = ledgerKeys(ledger).filter { key -> nowMs - ledger.optLong(key, nowMs) > keepMs }
+        if (stale.isEmpty()) return
+        for (key in stale) ledger.remove(key)
+        writeLedger(ledger)
+    }
+
+    private fun readLedger(): JSONObject =
+        runCatching { JSONObject(prefs.getString("alert_ledger", null) ?: "{}") }.getOrElse { JSONObject() }
+
+    private fun writeLedger(ledger: JSONObject) {
+        prefs.edit().putString("alert_ledger", ledger.toString()).apply()
+    }
+
+    private fun ledgerKeys(ledger: JSONObject): List<String> {
+        val keys = mutableListOf<String>()
+        val iterator = ledger.keys()
+        while (iterator.hasNext()) keys += iterator.next()
+        return keys
+    }
 
     fun quietNow(): Boolean {
         if (!quietEnabled) return false

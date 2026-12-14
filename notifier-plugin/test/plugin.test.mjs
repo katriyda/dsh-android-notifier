@@ -1,58 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { apply } from '../index.js'
-
-function harness({ sessions = [], openTurns = [], now = () => Date.now() } = {}) {
-  const routes = new Map()
-  const listeners = new Map()
-  let clock = now()
-  const realNow = Date.now
-  Date.now = () => clock
-  const ctx = {
-    logger: { info() {}, warn() {}, error() {} },
-    on(type, handler) {
-      const list = listeners.get(type) ?? []
-      list.push(handler)
-      listeners.set(type, list)
-    },
-    effect(fn) {
-      fn()
-    },
-    webServer: {
-      register(route) {
-        routes.set(route.path, route)
-        return () => routes.delete(route.path)
-      },
-    },
-    sessions: { list: () => sessions },
-    agents: {
-      turnBoundaryOf: session => ({ openTurnStartSeq: openTurns.includes(String(session.id)) ? 1 : null }),
-    },
-  }
-  apply(ctx, {})
-
-  const emit = (sessionObject, event) => {
-    const id = String(sessionObject.id)
-    if (!sessions.some(entry => String(entry.id) === id)) sessions.push(sessionObject)
-    for (const handler of listeners.get('session/event') ?? []) handler(sessionObject, event)
-  }
-  const dispose = sessionObject => {
-    const id = String(sessionObject.id)
-    const liveIndex = sessions.findIndex(entry => String(entry.id) === id)
-    if (liveIndex >= 0) sessions.splice(liveIndex, 1)
-    const openIndex = openTurns.indexOf(id)
-    if (openIndex >= 0) openTurns.splice(openIndex, 1)
-    for (const handler of listeners.get('session/disposed') ?? []) handler(sessionObject)
-  }
-  const advance = ms => {
-    clock += ms
-  }
-  const restore = () => {
-    Date.now = realNow
-  }
-  return { ctx, routes, emit, dispose, advance, restore, live: sessions, open: openTurns }
-}
 
 function fakeReq(url, method = 'GET') {
   const listeners = new Map()
@@ -101,13 +51,6 @@ function fakeRes() {
   return res
 }
 
-function getJson(harnessRef, path) {
-  const route = harnessRef.routes.get(path.split('?')[0])
-  const res = fakeRes()
-  route.handler(fakeReq(path), res)
-  return JSON.parse(res.chunks.join(''))
-}
-
 function frameData(chunks) {
   return chunks
     .join('')
@@ -116,319 +59,531 @@ function frameData(chunks) {
     .map(block => JSON.parse(block.slice('data: '.length)))
 }
 
-const session = id => ({ id, header: { id }, createdAt: Date.now() })
+function harness({ preloaded = [], startClock = 1_000_000 } = {}) {
+  const routes = new Map()
+  const listeners = new Map()
+  const clock = { now: startClock }
+  const nextSeq = { value: 0 }
+  const live = []
+  const realNow = Date.now
+  Date.now = () => clock.now
 
-function turnStart(ref, sessionObject) {
-  const id = String(sessionObject.id)
-  if (!ref.open.includes(id)) ref.open.push(id)
-  ref.emit(sessionObject, { type: 'turn/start', data: { turn: 1 } })
+  function sessionOf(id, options = {}) {
+    const existing = live.find(entry => entry.id === id)
+    if (existing !== undefined) return existing
+    const session = {
+      id,
+      header: {
+        id,
+        ...(options.parent === undefined ? {} : { parentSession: options.parent, origin: 'subagent' }),
+        ...(options.header ?? {}),
+      },
+      events: [],
+      snapshotEvents(from = 0) {
+        return session.events.filter(event => event.seq >= from)
+      },
+    }
+    for (const event of options.events ?? []) {
+      session.events.push({ seq: event.seq ?? nextSeq.value++, time: event.time ?? clock.now, ...event })
+    }
+    live.push(session)
+    return session
+  }
+
+  for (const entry of preloaded) sessionOf(entry.id, entry)
+
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {} },
+    on(type, handler) {
+      const list = listeners.get(type) ?? []
+      list.push(handler)
+      listeners.set(type, list)
+    },
+    effect(fn) {
+      fn()
+    },
+    webServer: {
+      register(route) {
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    },
+    sessions: { list: () => live },
+    agents: { turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+  }
+  apply(ctx, {})
+
+  function dispatch(type, session, event) {
+    for (const handler of listeners.get(type) ?? []) handler(session, event)
+  }
+
+  const ref = {
+    ctx,
+    routes,
+    live,
+    clock,
+    session: sessionOf,
+    emit(type, session, data = {}, options = {}) {
+      const target = typeof session === 'string' ? sessionOf(session) : session.events === undefined ? sessionOf(session.id) : session
+      const event = {
+        type,
+        seq: options.seq ?? nextSeq.value++,
+        time: options.time ?? clock.now,
+        data,
+      }
+      target.events.push(event)
+      dispatch('session/event', target, event)
+      return event
+    },
+    dispose(session) {
+      const target = typeof session === 'string' ? sessionOf(session) : session.events === undefined ? sessionOf(session.id) : session
+      const index = live.indexOf(target)
+      if (index >= 0) live.splice(index, 1)
+      dispatch('session/disposed', target)
+    },
+    advance(ms) {
+      clock.now += ms
+    },
+    get(path) {
+      const route = routes.get(path.split('?')[0])
+      const res = fakeRes()
+      route.handler(fakeReq(path), res)
+      const text = res.chunks.join('')
+      return String(res.headers['content-type']).includes('json') ? JSON.parse(text) : text
+    },
+    state() {
+      return ref.get('/_dsh-notify/state')
+    },
+    poll(version = 3, since = 0) {
+      return ref.get('/_dsh-notify/poll?since=' + since + '&v=' + version)
+    },
+    stream(version, since = 'latest') {
+      const route = routes.get('/_dsh-notify/stream')
+      const res = fakeRes()
+      const req = fakeReq('/_dsh-notify/stream?since=' + since + '&v=' + version)
+      route.handler(req, res)
+      return { req, res, frames: frameData(res.chunks) }
+    },
+    restore() {
+      Date.now = realNow
+    },
+  }
+  return ref
 }
-function turnEnd(ref, sessionObject, reason) {
-  const id = String(sessionObject.id)
-  const index = ref.open.indexOf(id)
-  if (index >= 0) ref.open.splice(index, 1)
-  ref.emit(sessionObject, { type: 'turn/end', data: { turn: 1, reason } })
+
+function turnStart(ref, session, turn = 1) {
+  ref.emit('turn/start', session, { turn })
 }
 
-test('running and turn-end reach v2 clients only', () => {
-  const ref = harness()
-  ref.emit(session('s1'), { type: 'session/title', data: { title: '重构通知模块' } })
-  turnStart(ref, session('s1'))
-  ref.advance(5000)
-  turnEnd(ref, session('s1'), { kind: 'completed' })
+function turnEnd(ref, session, reason, turn = 1) {
+  ref.emit('turn/end', session, { turn, reason })
+}
 
-  const legacy = getJson(ref, '/_dsh-notify/poll?since=0')
-  const modern = getJson(ref, '/_dsh-notify/poll?since=0&v=2')
-  assert.deepEqual(
-    legacy.events.map(event => event.kind),
-    ['done'],
-    'a client that does not ask for v2 only sees the legacy completion event',
-  )
-  assert.deepEqual(
-    modern.events.map(event => event.kind),
-    ['running', 'turn-end', 'done'],
-  )
-  assert.equal(modern.events[0].title, '重构通知模块')
-  assert.equal(modern.events[1].reason, 'completed')
-  assert.equal(modern.events[0].v2, undefined)
+function completed() {
+  return { kind: 'completed' }
+}
+
+const session = id => ({ id })
+
+test('a running turn is derived from the log alone, without live event history', () => {
+  const ref = harness({
+    preloaded: [{
+      id: 's1',
+      events: [
+        { type: 'turn/start', data: { turn: 1 }, seq: 0 },
+        { type: 'request/header', data: { header: {} }, seq: 1 },
+      ],
+    }],
+  })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'OPEN')
+  assert.equal(entry.activity, 'LLM')
+  assert.equal(entry.sinceMs, 1_000_000)
   ref.restore()
 })
 
-test('approval lifecycle: asked marks awaiting, decided returns to running', () => {
+test('a pending approval inside an open turn survives a plugin reload', () => {
+  const ref = harness({
+    preloaded: [{
+      id: 's1',
+      events: [
+        { type: 'session/title', data: { title: '部署灰度' }, seq: 0 },
+        { type: 'turn/start', data: { turn: 1 }, seq: 1 },
+        { type: 'approval/asked', data: { id: 'a1', toolName: 'bash', reason: '允许执行 git push' }, seq: 2 },
+      ],
+    }],
+  })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'OPEN')
+  assert.equal(entry.interaction, 'APPROVAL')
+  assert.equal(entry.summary, '允许执行 git push')
+  assert.equal(entry.revision, 2)
+  assert.equal(entry.legacyPhase, 'AWAITING')
+  ref.restore()
+})
+
+test('two approvals within three seconds both reach a v3 client', () => {
   const ref = harness()
   const s = session('s1')
   turnStart(ref, s)
-  ref.advance(4000)
-  ref.emit(s, {
-    type: 'approval/asked',
-    data: { id: 'a1', toolName: 'bash', reason: '允许执行 git push' },
-  })
-  ref.advance(6000)
-  ref.emit(s, { type: 'approval/decided', data: { id: 'a1', outcome: 'allowed-once' } })
+  ref.emit('approval/asked', s, { id: 'a1', toolName: 'bash', reason: '第一条' })
+  ref.advance(500)
+  ref.emit('approval/decided', s, { id: 'a1', outcome: 'allowed-once' })
+  ref.advance(500)
+  ref.emit('approval/asked', s, { id: 'a2', toolName: 'bash', reason: '第二条' })
 
-  const state = getJson(ref, '/_dsh-notify/state')
-  assert.equal(state.sessions.length, 1)
-  const entry = state.sessions[0]
-  assert.equal(entry.phase, 'RUNNING', 'an answered approval no longer counts as awaiting')
-  assert.equal(entry.awaitingKind, null)
-  assert.equal(state.seq, 3)
+  const frames = ref.poll(3).events.filter(event => event.kind === 'state')
+  const waits = frames.filter(event => event.session.interaction === 'APPROVAL')
+  assert.equal(waits.length, 2, 'the second approval must not be swallowed')
+  assert.deepEqual(waits.map(event => event.session.summary), ['第一条', '第二条'])
+  assert.notEqual(waits[0].session.interactionSeq, waits[1].session.interactionSeq)
 
-  const events = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events
-  assert.deepEqual(events.map(event => event.kind), ['running', 'approval', 'answer'])
-  assert.equal(events[1].awaitingKind, 'APPROVAL')
-  assert.equal(events[1].summary, '允许执行 git push')
-  assert.equal(events[2].outcome, 'allowed-once')
+  const legacy = ref.poll(2).events.filter(event => event.kind === 'approval')
+  assert.equal(legacy.length, 1, 'legacy attention events keep the three second gap')
   ref.restore()
 })
 
-test('one approval and one question in the same turn stay a single waiting session', () => {
+test('the poll endpoint reports a gap when the buffer dropped events', () => {
+  const ref = harness()
+  const s = session('s1')
+  for (let index = 0; index < 1010; index += 1) {
+    ref.emit(index % 2 === 0 ? 'turn/start' : 'request/header', s, { turn: 1, header: {} })
+  }
+  const poll = ref.poll(3, 1)
+  assert.equal(poll.gap, true)
+  assert.equal(typeof poll.oldestSeq, 'number')
+  assert.ok(poll.oldestSeq > 1)
+  assert.ok(poll.events.length <= 1000)
+  ref.restore()
+})
+
+test('a failed session list marks the snapshot incomplete', () => {
+  const ref = harness()
+  const s = session('s1')
+  turnStart(ref, s)
+  ref.ctx.sessions.list = () => {
+    throw new Error('store unavailable')
+  }
+  const snapshot = ref.state()
+  assert.equal(snapshot.complete, false)
+  assert.deepEqual(snapshot.sessions, [])
+  ref.restore()
+})
+
+test('a waiting session without an open turn keeps its interaction facts', () => {
+  const ref = harness({
+    preloaded: [{
+      id: 's1',
+      events: [
+        { type: 'turn/start', data: { turn: 1 }, seq: 0 },
+        { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } }, seq: 1 },
+        { type: 'session/title', data: { title: '之后又问了' }, seq: 2 },
+      ],
+    }],
+  })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'CLOSED')
+  assert.equal(entry.outcome.kind, 'STOPPED')
+  assert.equal(entry.outcome.cause, 'user')
+  ref.restore()
+})
+
+test('a second process generation gets a new boot id and a fresh stream sequence', () => {
+  const one = harness()
+  const s = one.session('s1')
+  turnStart(one, s)
+  one.advance(4000)
+  turnEnd(one, s, completed())
+  const first = one.state()
+  assert.equal(first.bootId.startsWith('b-'), true)
+  assert.ok(first.streamSeq >= 2)
+
+  const two = harness({ preloaded: [{ id: 's1', events: s.events }], startClock: one.clock.now + 1000 })
+  const second = two.state()
+  assert.notEqual(first.bootId, second.bootId)
+  assert.equal(second.streamSeq, 0)
+  assert.equal(second.sessions[0].turn, 'CLOSED')
+  one.restore()
+  two.restore()
+})
+
+test('a two second turn on an active session does not delete the session', () => {
   const ref = harness()
   const s = session('s1')
   turnStart(ref, s)
   ref.advance(1000)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
+  turnEnd(ref, s, completed())
+  assert.equal(ref.state().sessions.length, 1)
   ref.advance(1000)
-  ref.emit(s, {
-    type: 'tool/call',
-    data: {
-      callId: 'c1',
-      name: 'ask_user_question',
-      arguments: JSON.stringify({ questions: [{ id: 'q1', question: '部署到哪套环境？' }] }),
-    },
-  })
+  turnStart(ref, s, 2)
+  ref.advance(500)
+  turnEnd(ref, s, completed(), 2)
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'CLOSED')
+  assert.equal(entry.revision > 0, true)
+  ref.restore()
+})
 
-  const state = getJson(ref, '/_dsh-notify/state')
-  assert.equal(state.sessions.length, 1, 'both asks collapse into one session')
-  assert.equal(state.sessions[0].phase, 'AWAITING')
-  assert.equal(state.sessions[0].awaitingKind, 'APPROVAL', 'the first ask keeps the kind')
-  const started = state.sessions[0].sinceMs
+test('a waiting child session is counted into its parent instead of listed', () => {
+  const ref = harness()
+  const parent = ref.session('p1')
+  const child = ref.session('c1', { parent: 'p1' })
+  displayTitle(ref, 'p1', '父会话')
+  turnStart(ref, parent)
+  turnStart(ref, child)
+  ref.emit('approval/asked', child, { id: 'a1', toolName: 'bash', reason: '允许删除' })
 
+  const snapshot = ref.state()
+  assert.deepEqual(snapshot.sessions.map(entry => entry.id), ['p1'])
+  const entry = snapshot.sessions[0]
+  assert.equal(entry.children.awaiting, 1)
+  assert.equal(entry.activity, 'CHILDREN')
+  ref.restore()
+})
+
+function displayTitle(ref, id, title) {
+  ref.emit('session/title', id, { title })
+}
+
+test('a failed child session surfaces as a failed child', () => {
+  const ref = harness()
+  const parent = ref.session('p1')
+  const child = ref.session('c1', { parent: 'p1' })
+  turnStart(ref, parent)
+  turnStart(ref, child)
+  turnEnd(ref, child, { kind: 'error', error: { message: '工具调用失败' } })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.children.failed, 1)
+  ref.restore()
+})
+
+test('a background job outliving its turn keeps the session continuing', () => {
+  const ref = harness()
+  const s = session('s1')
+  turnStart(ref, s)
+  ref.emit('job/registered', s, { jobId: 'j1', kind: 'bash', label: 'npm run build', startedAt: ref.clock.now })
   ref.advance(30_000)
-  const later = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(later.sinceMs, started, 'the waiting clock keeps the earliest ask')
+  turnEnd(ref, s, completed())
+  ref.advance(10_000)
 
-  ref.emit(s, { type: 'tool/result', data: { message: { toolCallId: 'c1' } } })
-  const answered = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events.map(event => event.kind)
-  assert.deepEqual(answered, ['running', 'approval', 'question', 'answered'])
-  const after = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(after.phase, 'RUNNING')
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'CONTINUING')
+  assert.equal(entry.jobs.running, 1)
+  assert.equal(entry.outcome.kind, 'COMPLETED')
+  assert.equal(entry.sinceMs, 1_000_000)
+
+  ref.emit('job/settled', s, { jobId: 'j1', status: 'completed', finishedAt: ref.clock.now })
+  const finished = ref.state().sessions[0]
+  assert.equal(finished.turn, 'CLOSED')
+  assert.equal(finished.jobs.running, 0)
   ref.restore()
 })
 
-test('a question keeps its plan-review intent', () => {
+test('an active goal keeps the session continuing between rounds', () => {
   const ref = harness()
   const s = session('s1')
   turnStart(ref, s)
-  ref.emit(s, {
-    type: 'tool/call',
-    data: {
-      callId: 'c1',
-      name: 'ask_user_question',
-      arguments: JSON.stringify({
-        questions: [{ id: 'q1', question: '按这个计划开始吗？', intent: { kind: 'plan-review', approve: '开始' } }],
-      }),
-    },
-  })
-  const events = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events
-  assert.equal(events.at(-1).kind, 'plan-review')
-  assert.equal(events.at(-1).awaitingKind, 'PLAN')
-  const state = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(state.awaitingKind, 'PLAN')
+  ref.emit('goal/change', s, { operation: 'create', goal: { phase: 'active', maxGoalRounds: 10 }, roundsStarted: 1 })
+  turnEnd(ref, s, completed())
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'CONTINUING')
+  assert.deepEqual(entry.goal, { state: 'ACTIVE', round: 1, max: 10 })
   ref.restore()
 })
 
-test('turn/end clears waiting and maps its reason', () => {
+test('a queued message keeps the session continuing after the turn ends', () => {
   const ref = harness()
   const s = session('s1')
   turnStart(ref, s)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
-  turnEnd(ref, s, { kind: 'aborted', reason: { kind: 'cancelled' } })
-  const aborted = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(aborted.phase, 'DONE')
-  assert.equal(aborted.awaitingKind, null)
-
-  turnStart(ref, s)
-  turnEnd(ref, s, { kind: 'error', error: { message: '工具调用失败：磁盘已满', code: 'UNKNOWN' } })
-  const failed = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(failed.phase, 'ERROR')
-  assert.equal(failed.summary, '工具调用失败：磁盘已满')
-  const turnEndEvent = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events.find(event => event.kind === 'turn-end' && event.reason === 'failed')
-  assert.equal(turnEndEvent.summary, '工具调用失败：磁盘已满')
+  ref.emit('agent/inbox/spliced', s, { target: 'next-turn', start: 0, inserted: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '再改一下' }] }] })
+  ref.advance(1000)
+  turnEnd(ref, s, completed())
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'CONTINUING')
+  assert.equal(entry.queued, 1)
+  assert.equal(entry.activity, 'QUEUED')
   ref.restore()
 })
 
-test('state snapshot lists an open turn this process never saw and hides muted sessions', () => {
-  const ref = harness({ sessions: [session('busy'), session('idle'), { id: 'child', header: { origin: 'subagent' } }, { id: 'orphan', header: { parentSession: 'x' } }], openTurns: ['busy'] })
-  const state = getJson(ref, '/_dsh-notify/state')
-  assert.deepEqual(state.sessions.map(sessionState => sessionState.id), ['busy'])
-  assert.equal(state.sessions[0].phase, 'RUNNING')
-  assert.equal(state.protocol, 2)
-  ref.restore()
-})
-
-test('registry prunes idle sessions after thirty minutes and caps at thirty-two', () => {
-  const ref = harness()
-  for (let index = 0; index < 40; index += 1) {
-    turnStart(ref, session(`s${index}`))
-    ref.advance(1)
-    turnEnd(ref, session(`s${index}`), { kind: 'completed' })
-    ref.advance(1)
-  }
-  const capped = getJson(ref, '/_dsh-notify/state')
-  assert.equal(capped.sessions.length, 32)
-  assert.equal(capped.sessions[0].id, 's39', 'newest session first')
-
-  ref.advance(31 * 60_000)
-  const pruned = getJson(ref, '/_dsh-notify/state')
-  assert.equal(pruned.sessions.length, 0, 'idle sessions expire')
-  ref.restore()
-})
-
-test('three second suppression keeps attention events from repeating', () => {
+test('retry and compaction show up as their own activity', () => {
   const ref = harness()
   const s = session('s1')
   turnStart(ref, s)
-  for (let index = 0; index < 3; index += 1) {
-    ref.emit(s, { type: 'approval/asked', data: { id: `a${index}`, toolName: 'bash' } })
-    ref.advance(500)
-  }
-  const events = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events
-  assert.equal(events.filter(event => event.kind === 'approval').length, 1)
-  const legacy = getJson(ref, '/_dsh-notify/poll?since=0')
-  assert.equal(legacy.events.filter(event => event.kind === 'approval').length, 1)
+  ref.emit('llm/retry', s, { retry: 2, maxRetries: 5, delayMs: 8000 })
+  let entry = ref.state().sessions[0]
+  assert.equal(entry.activity, 'RETRY')
+  ref.advance(9000)
+  ref.emit('llm/retry-started', s, { retry: 2 })
+  ref.emit('compaction/start', s, { compactionId: 'c1', turn: 1 })
+  entry = ref.state().sessions[0]
+  assert.equal(entry.activity, 'COMPACTION')
+  ref.emit('compaction/end', s, { compactionId: 'c1', turn: 1 })
+  entry = ref.state().sessions[0]
+  assert.equal(entry.activity, 'LLM')
   ref.restore()
 })
 
-test('stream announces the island protocol and filters legacy clients', () => {
+test('a long tool call names the command it runs', () => {
   const ref = harness()
   const s = session('s1')
-  ref.emit(s, { type: 'session/title', data: { title: '部署到测试环境' } })
   turnStart(ref, s)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash', reason: '允许部署' } })
-
-  const open = path => {
-    const route = ref.routes.get('/_dsh-notify/stream')
-    const res = fakeRes()
-    const req = fakeReq(path)
-    route.handler(req, res)
-    return { req, res }
-  }
-
-  const modern = open('/_dsh-notify/stream?since=latest&v=2')
-  const legacy = open('/_dsh-notify/stream?since=0')
-  try {
-    const ready = frameData(modern.res.chunks)[0]
-    assert.equal(ready.type, 'ready')
-    assert.equal(ready.protocol, 2)
-    const replay = frameData(legacy.res.chunks).filter(frame => frame.type !== 'ready')
-    assert.deepEqual(replay.map(frame => frame.kind), ['approval'])
-  } finally {
-    modern.req.close()
-    modern.res.close()
-    legacy.req.close()
-    legacy.res.close()
-  }
+  ref.emit('tool/call', s, { callId: 'c1', name: 'bash', arguments: JSON.stringify({ command: 'git push origin main' }) })
+  ref.advance(180_000)
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.activity, 'TOOL')
+  assert.equal(entry.activityLabel, 'git push origin main')
+  assert.equal(entry.ageMs, 180_000)
+  ref.emit('tool/result', s, { message: { toolCallId: 'c1', content: [] } })
+  assert.equal(ref.state().sessions[0].activity, 'LLM')
   ref.restore()
 })
 
-test('an old client sees exactly the events it always saw', () => {
-  const ref = harness()
-  const s = session('s1')
-  ref.emit(s, { type: 'session/title', data: { title: '老客户端' } })
-  turnStart(ref, s)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
-  ref.emit(s, { type: 'tool/call', data: { callId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'q1', question: '继续吗' }] }) } })
-  ref.emit(s, { type: 'tool/result', data: { message: { toolCallId: 'c1' } } })
-  turnEnd(ref, s, { kind: 'completed' })
-
-  const legacy = getJson(ref, '/_dsh-notify/poll?since=0')
-  assert.deepEqual(legacy.events.map(event => event.kind), ['approval', 'question', 'done'])
-  for (const event of legacy.events) {
-    for (const field of ['seq', 'time', 'kind', 'sessionId', 'title']) assert.equal(typeof event[field], field === 'kind' || field === 'sessionId' || field === 'title' ? 'string' : 'number')
-  }
-  ref.restore()
-})
-
-test('disposing a session removes it from state and tells v2 clients', () => {
-  const s = session('s1')
-  const ref = harness({ sessions: [s], openTurns: ['s1'] })
-  turnStart(ref, s)
-  ref.emit(s, {
-    type: 'tool/call',
-    data: { callId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'q1', header: '确认？' }] }) },
-  })
-  const before = getJson(ref, '/_dsh-notify/state')
-  assert.equal(before.sessions[0].phase, 'AWAITING')
-
-  ref.dispose(s)
-  const after = getJson(ref, '/_dsh-notify/state')
-  assert.deepEqual(after.sessions, [], 'a disposed session must not linger in the snapshot')
-
-  const modern = getJson(ref, '/_dsh-notify/poll?since=0&v=2').events.map(event => event.kind)
-  assert.equal(modern.at(-1), 'session-end')
-  const legacy = getJson(ref, '/_dsh-notify/poll?since=0').events.map(event => event.kind)
-  assert.equal(legacy.includes('session-end'), false, 'legacy clients never receive v2-only events')
-  ref.restore()
-})
-
-test('the snapshot drops registry entries whose session is no longer live', () => {
-  const s = session('s1')
-  const ref = harness({ sessions: [s], openTurns: ['s1'] })
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
-  assert.equal(getJson(ref, '/_dsh-notify/state').sessions[0].phase, 'AWAITING')
-
-  ref.live.length = 0
-  const state = getJson(ref, '/_dsh-notify/state')
-  assert.deepEqual(state.sessions, [], 'a closed session must not survive its live store entry')
-  ref.restore()
-})
-
-test('the snapshot drops a live entry whose turn is no longer open', () => {
-  const s = session('s1')
-  const openTurns = ['s1']
-  const ref = harness({ sessions: [s], openTurns })
-  turnStart(ref, s)
-  ref.emit(s, {
-    type: 'tool/call',
-    data: { callId: 'c1', name: 'ask_user_question', arguments: JSON.stringify({ questions: [{ id: 'q1', header: '确认？' }] }) },
-  })
-
-  openTurns.length = 0
-  assert.deepEqual(getJson(ref, '/_dsh-notify/state').sessions, [])
-  ref.restore()
-})
-
-test('a live session with an open turn keeps its waiting state', () => {
-  const s = session('s1')
-  const ref = harness({ sessions: [s], openTurns: ['s1'] })
-  turnStart(ref, s)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
-  ref.advance(30_000)
-  const state = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(state.phase, 'AWAITING')
-  assert.equal(state.sinceMs !== undefined, true)
-  ref.restore()
-})
-
-test('a long wait is never pruned while nothing has finished', () => {
-  const s = session('s1')
-  const ref = harness({ sessions: [s], openTurns: ['s1'] })
-  turnStart(ref, s)
-  ref.emit(s, { type: 'approval/asked', data: { id: 'a1', toolName: 'bash' } })
-  ref.advance(90 * 60_000)
-  const state = getJson(ref, '/_dsh-notify/state').sessions[0]
-  assert.equal(state.phase, 'AWAITING', 'a question open for over an hour must still be listed')
-  ref.restore()
-})
-
-test('the session cap only evicts finished entries', () => {
-  const ref = harness()
-  for (let index = 0; index < 40; index += 1) {
-    const s = session(`s${index}`)
+test('every turn end reason maps to its own outcome', () => {
+  const cases = [
+    [{ kind: 'completed' }, 'COMPLETED', ''],
+    [{ kind: 'aborted', reason: { kind: 'user' } }, 'STOPPED', 'user'],
+    [{ kind: 'aborted', reason: { kind: 'parent' } }, 'STOPPED', 'parent'],
+    [{ kind: 'aborted', reason: { kind: 'hook' } }, 'STOPPED', 'hook'],
+    [{ kind: 'aborted', reason: { kind: 'disposed' } }, 'CLOSED', 'disposed'],
+    [{ kind: 'blocked' }, 'BLOCKED', ''],
+    [{ kind: 'max-tokens' }, 'LIMIT', ''],
+    [{ kind: 'interrupted' }, 'INTERRUPTED', ''],
+    [{ kind: 'forked' }, 'FORKED', ''],
+    [{ kind: 'error', error: { message: '磁盘已满' } }, 'ERROR', ''],
+  ]
+  for (const [reason, kind, cause] of cases) {
+    const ref = harness()
+    const s = session('s1')
     turnStart(ref, s)
-    ref.emit(s, { type: 'approval/asked', data: { id: `a${index}`, toolName: 'bash' } })
+    turnEnd(ref, s, reason)
+    const entry = ref.state().sessions[0]
+    assert.equal(entry.outcome.kind, kind, reason.kind)
+    assert.equal(entry.outcome.cause, cause, reason.kind)
+    if (kind === 'ERROR') assert.equal(entry.outcome.message, '磁盘已满')
+    ref.restore()
   }
-  const state = getJson(ref, '/_dsh-notify/state')
-  assert.equal(state.sessions.length, 40, 'a flood of waiting sessions must not hide any of them')
+})
+
+test('a rejected approval leaves a one-off notice and returns to running', () => {
+  const ref = harness()
+  const s = session('s1')
+  turnStart(ref, s)
+  ref.emit('approval/asked', s, { id: 'a1', toolName: 'bash', reason: '允许删除' })
+  ref.emit('approval/decided', s, { id: 'a1', outcome: 'rejected' })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.interaction, 'NONE')
+  assert.equal(entry.turn, 'OPEN')
+  assert.equal(entry.notice.text, '审批被拒绝')
+  ref.restore()
+})
+
+test('disposing a session removes it and tells v3 clients', () => {
+  const ref = harness()
+  const s = session('s1')
+  turnStart(ref, s)
+  ref.emit('approval/asked', s, { id: 'a1', toolName: 'bash' })
+  assert.equal(ref.state().sessions.length, 1)
+  ref.dispose(s)
+  assert.deepEqual(ref.state().sessions, [])
+  const frames = ref.poll(3).events
+  const removal = frames.at(-1)
+  assert.equal(removal.sessionId, 's1')
+  assert.equal(removal.removed, true)
+  ref.restore()
+})
+
+test('revision never goes backwards as the log grows', () => {
+  const ref = harness()
+  const s = session('s1')
+  turnStart(ref, s)
+  ref.emit('request/header', s, { header: {} })
+  ref.emit('tool/call', s, { callId: 'c1', name: 'read', arguments: '{}' })
+  const revisions = ref.poll(3).events.filter(event => event.kind === 'state').map(event => event.session.revision)
+  for (let index = 1; index < revisions.length; index += 1) assert.ok(revisions[index] > revisions[index - 1])
+  ref.restore()
+})
+
+test('v3 clients see only state frames while v2 clients keep the legacy stream', () => {
+  const ref = harness()
+  const s = session('s1')
+  displayTitle(ref, 's1', '老客户端')
+  turnStart(ref, s)
+  ref.emit('approval/asked', s, { id: 'a1', toolName: 'bash' })
+  ref.emit('approval/decided', s, { id: 'a1', outcome: 'allowed-once' })
+  turnEnd(ref, s, completed())
+
+  const v3 = ref.poll(3).events.map(event => event.kind)
+  assert.deepEqual(v3.filter(kind => kind !== 'state'), [])
+  const v2 = ref.poll(2).events.map(event => event.kind)
+  assert.deepEqual(v2, ['running', 'approval', 'answer', 'turn-end', 'done'])
+  const legacy = ref.poll(0).events.map(event => event.kind)
+  assert.deepEqual(legacy, ['approval', 'done'])
+  ref.restore()
+})
+
+test('a state snapshot lists every live session exactly once and is stable', () => {
+  const ref = harness()
+  for (const id of ['a', 'b', 'c']) {
+    const s = session(id)
+    turnStart(ref, s)
+    ref.advance(1000)
+    turnEnd(ref, s, completed())
+  }
+  const first = ref.state()
+  const second = ref.state()
+  assert.equal(first.sessions.length, 3)
+  assert.deepEqual(first.sessions.map(entry => entry.id), second.sessions.map(entry => entry.id))
+  assert.equal(first.complete, true)
+  ref.restore()
+})
+
+test('the island protocol announces boot id, protocol and server time', () => {
+  const ref = harness()
+  const { frames, req, res } = ref.stream(3, 0)
+  try {
+    const ready = frames[0]
+    assert.equal(ready.type, 'ready')
+    assert.equal(ready.protocol, 3)
+    assert.equal(ready.bootId.startsWith('b-'), true)
+    assert.equal(typeof ready.serverTime, 'number')
+  } finally {
+    req.close()
+    res.close()
+  }
+  ref.restore()
+})
+
+function fixtureEvents() {
+  return readFileSync(new URL('./fixtures/session-15739e80.jsonl', import.meta.url), 'utf8')
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(line => JSON.parse(line))
+}
+
+test('the real session log replays into the state the page showed', () => {
+  const events = fixtureEvents()
+  const ref = harness({ preloaded: [{ id: 'session-15739e80', events }] })
+  const snapshot = ref.state()
+  assert.equal(snapshot.complete, true)
+  assert.equal(snapshot.sessions.length, 1)
+  const entry = snapshot.sessions[0]
+  assert.equal(entry.turn, 'CLOSED')
+  assert.equal(entry.outcome.kind, 'COMPLETED')
+  assert.equal(entry.title.startsWith('现在消息的一致性'), true)
+  assert.equal(entry.jobs.running, 0)
+  assert.equal(entry.interaction, 'NONE')
+  assert.equal(entry.revision, events.at(-1).seq)
+  ref.restore()
+})
+
+test('the real session log shows the long bash call as a running tool while it ran', () => {
+  const events = fixtureEvents()
+  const cut = events.findIndex(event => event.type === 'job/registered' && String(event.data.label).includes('ls -la'))
+  assert.ok(cut > 0)
+  const ref = harness({ preloaded: [{ id: 'session-15739e80', events: events.slice(0, cut + 1) }] })
+  const entry = ref.state().sessions[0]
+  assert.equal(entry.turn, 'OPEN')
+  assert.equal(entry.activity, 'TOOL')
+  assert.equal(entry.activityLabel.startsWith('pwd && ls -la'), true)
   ref.restore()
 })
