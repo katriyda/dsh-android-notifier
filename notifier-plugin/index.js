@@ -1,5 +1,5 @@
 export const name = 'dsh-android-notifier'
-export const inject = ['sessions', 'agents', 'webServer']
+export const inject = ['sessions', 'webServer']
 
 const STREAM_PATH = '/_dsh-notify/stream'
 const POLL_PATH = '/_dsh-notify/poll'
